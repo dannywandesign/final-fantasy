@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Crystal Echoes — Final Fantasy RPG Template</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <!-- Top Status Header -->
+      <header id="hud-top" class="ff-window hud-top hidden">
+        <div class="hud-left">
+          <span id="zone-name" class="zone-pill">Alden Village</span>
+          <div id="danger-wrap" class="danger-wrap" title="Random Encounter Danger">
+            <span class="danger-label">DANGER</span>
+            <div class="danger-bar"><div id="danger-fill" class="danger-fill"></div></div>
+          </div>
+        </div>
+        <div class="hud-right">
+          <span id="gil-display" class="gil-pill">100 Gil</span>
+          <button id="btn-wait-mode" class="ff-btn ff-btn-sm hidden" title="Toggle ATB Wait / Active mode">
+            ATB: WAIT
+          </button>
+          <button id="btn-sound" class="ff-btn ff-btn-sm">SFX: ON</button>
+          <button id="btn-help" class="ff-btn ff-btn-sm">?</button>
+        </div>
+      </header>
+
+      <!-- Game Viewport -->
+      <section class="viewport-wrap ff-window">
+        <canvas id="game-canvas" width="640" height="360"></canvas>
+
+        <!-- Title Screen Overlay -->
+        <div id="title-overlay" class="title-overlay">
+          <p class="eyebrow">FINAL FANTASY-INSPIRED WEB RPG TEMPLATE</p>
+          <h1>CRYSTAL ECHOES</h1>
+          <p class="subtitle">Explore Alden · Master ATB Combat · Defeat the Crystal Behemoth</p>
+          <div class="title-actions">
+            <button id="btn-new-game" class="ff-btn ff-btn-primary">▶ New Game (Overworld)</button>
+            <button id="btn-continue" class="ff-btn hidden">▶ Continue Saved Game</button>
+            <button id="btn-quick-battle" class="ff-btn">⚔ Quick ATB Battle Demo</button>
+          </div>
+          <p class="hint">Controls: WASD / Arrows · Enter / Space · Click Menus</p>
+        </div>
+
+        <!-- Dialogue Box -->
+        <div id="dialogue-box" class="ff-window dialogue-box hidden">
+          <p id="dialogue-text"></p>
+          <span class="dialogue-next">▼ Click or press Enter</span>
+        </div>
+
+        <!-- Modal Overlay (Inn, Shop, Party Camp, Victory, Help) -->
+        <div id="modal-overlay" class="modal-overlay hidden">
+          <div class="ff-window modal-card">
+            <h2 id="modal-title"></h2>
+            <div id="modal-body" class="modal-body"></div>
+            <div id="modal-actions" class="modal-actions"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Overworld Bottom Controls -->
+      <section id="overworld-bar" class="ff-window overworld-bar hidden">
+        <div class="dpad" aria-label="Movement controls">
+          <button class="dpad-btn dpad-up" data-dir="up" aria-label="Up">▲</button>
+          <button class="dpad-btn dpad-left" data-dir="left" aria-label="Left">◀</button>
+          <button class="dpad-btn dpad-right" data-dir="right" aria-label="Right">▶</button>
+          <button class="dpad-btn dpad-down" data-dir="down" aria-label="Down">▼</button>
+        </div>
+        <div class="overworld-actions">
+          <button id="btn-interact" class="ff-btn ff-btn-primary">Interact (Enter)</button>
+          <button id="btn-party-menu" class="ff-btn">Party / Heal (M)</button>
+          <button id="btn-save" class="ff-btn">Quick Save</button>
+        </div>
+        <div class="overworld-legend">
+          <span><strong>INN</strong> Rest</span>
+          <span><strong>SHOP</strong> Items</span>
+          <span><strong>▲ Bridge</strong> Boss</span>
+        </div>
+      </section>
+
+      <!-- Battle HUD (Classic FF Bottom Window) -->
+      <section id="battle-panel" class="battle-panel hidden">
+        <div class="ff-window battle-cmd-box">
+          <div id="battle-commands" class="battle-commands"></div>
+          <div id="battle-submenu" class="battle-submenu hidden"></div>
+        </div>
+        <div id="battle-party" class="ff-window battle-party"></div>
+      </section>
+
+      <footer class="footer-note">
+        Open-source template hosted on GitHub Pages — edit <code>src/data/</code> to customize heroes, spells, enemies &amp; maps.
+      </footer>
+    </main>
+
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>
