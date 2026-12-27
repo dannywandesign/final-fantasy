@@ -259,7 +259,13 @@ export class OverworldEngine {
       for (let c = startCol; c <= endCol; c++) {
         const px = Math.round(c * TILE_SIZE - camX);
         const py = Math.round(r * TILE_SIZE - camY);
-        drawTile(ctx, MAP_GRID[r][c], px, py, TILE_SIZE, time);
+        const neighbors = {
+          n: this.getTile(c, r - 1),
+          s: this.getTile(c, r + 1),
+          e: this.getTile(c + 1, r),
+          w: this.getTile(c - 1, r),
+        };
+        drawTile(ctx, MAP_GRID[r][c], px, py, TILE_SIZE, time, c, r, neighbors);
       }
     }
 
@@ -299,14 +305,42 @@ export class OverworldEngine {
       flipX: this.facing.dx < 0,
     });
 
-    // Subtle directional signposts in Alden Village
+    // Rustic wooden signpost plaque beside the Northern Bridge
     ctx.save();
-    ctx.font = 'bold 10px monospace';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    const signX = Math.round(13 * TILE_SIZE - camX + 6);
+    const signY = Math.round(10 * TILE_SIZE - camY - 12);
+    ctx.fillStyle = 'rgba(26, 20, 15, 0.86)';
+    ctx.fillRect(signX - 54, signY - 11, 108, 15);
+    ctx.strokeStyle = '#c49f5e';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(signX - 53.5, signY - 10.5, 107, 14);
+    ctx.font = 'bold 9px monospace';
+    ctx.fillStyle = '#efe3c8';
     ctx.textAlign = 'center';
-    const signX = Math.round(15 * TILE_SIZE - camX + 16);
-    const signY = Math.round(10 * TILE_SIZE - camY - 4);
     ctx.fillText('▲ NORTHERN RUINS', signX, signY);
+    ctx.restore();
+
+    // Subtle warm sunlit vignette & floating dust motes for rustic atmosphere
+    ctx.save();
+    for (let i = 0; i < 14; i++) {
+      const mx = ((i * 97 + time * 0.012 * ((i % 2) + 1)) % (width + 20)) - 10;
+      const my = ((i * 59 + Math.sin(time * 0.0015 + i) * 14) % height + height) % height;
+      const alpha = 0.16 + 0.18 * Math.abs(Math.sin(time * 0.002 + i));
+      ctx.fillStyle = `rgba(247, 232, 188, ${alpha})`;
+      ctx.fillRect(mx, my, 2, 2);
+    }
+    const vig = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      height * 0.36,
+      width / 2,
+      height / 2,
+      width * 0.65
+    );
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(18, 12, 8, 0.32)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, width, height);
     ctx.restore();
 
     // Classic battle encounter flash transition

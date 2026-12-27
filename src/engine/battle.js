@@ -716,20 +716,20 @@ export class BattleEngine {
   renderBackdrop(ctx, width, height, time) {
     const sky = ctx.createLinearGradient(0, 0, 0, height * 0.48);
     if (this.zone === 'boss' || this.zone === 'ruins') {
-      sky.addColorStop(0, '#12082b');
-      sky.addColorStop(1, '#311b63');
+      sky.addColorStop(0, '#161124');
+      sky.addColorStop(1, '#342647');
     } else if (this.zone === 'forest') {
-      sky.addColorStop(0, '#0f2820');
-      sky.addColorStop(1, '#265c42');
+      sky.addColorStop(0, '#182620');
+      sky.addColorStop(1, '#365442');
     } else {
-      sky.addColorStop(0, '#143366');
-      sky.addColorStop(1, '#4c86c6');
+      sky.addColorStop(0, '#2a3d52');
+      sky.addColorStop(1, '#788f8e');
     }
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, width, height * 0.48);
 
     // Distant mountains / silhouettes
-    ctx.fillStyle = this.zone === 'boss' || this.zone === 'ruins' ? '#1f1242' : '#1f3f5b';
+    ctx.fillStyle = this.zone === 'boss' || this.zone === 'ruins' ? '#241b36' : '#354542';
     ctx.beginPath();
     ctx.moveTo(0, height * 0.48);
     ctx.lineTo(95, height * 0.25);
@@ -743,7 +743,7 @@ export class BattleEngine {
 
     // Twinkling stars in ruins/boss
     if (this.zone === 'boss' || this.zone === 'ruins') {
-      ctx.fillStyle = 'rgba(200, 230, 255, 0.7)';
+      ctx.fillStyle = 'rgba(235, 224, 196, 0.65)';
       for (let i = 0; i < 24; i++) {
         const sx = (i * 97) % width;
         const sy = (i * 53) % (height * 0.35);
@@ -755,20 +755,20 @@ export class BattleEngine {
     // Ground plane
     const ground = ctx.createLinearGradient(0, height * 0.46, 0, height);
     if (this.zone === 'boss' || this.zone === 'ruins') {
-      ground.addColorStop(0, '#3a3059');
-      ground.addColorStop(1, '#201936');
+      ground.addColorStop(0, '#443c4d');
+      ground.addColorStop(1, '#27222e');
     } else if (this.zone === 'forest') {
-      ground.addColorStop(0, '#2a5a38');
-      ground.addColorStop(1, '#183622');
+      ground.addColorStop(0, '#3a5738');
+      ground.addColorStop(1, '#233622');
     } else {
-      ground.addColorStop(0, '#4f8f4e');
-      ground.addColorStop(1, '#2c5e32');
+      ground.addColorStop(0, '#5e7a48');
+      ground.addColorStop(1, '#3b522f');
     }
     ctx.fillStyle = ground;
     ctx.fillRect(0, height * 0.46, width, height * 0.54);
 
-    // Subtle horizon highlight line
-    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    // Subtle warm horizon mist
+    ctx.fillStyle = 'rgba(232, 214, 178, 0.16)';
     ctx.fillRect(0, height * 0.46, width, 2);
   }
 
@@ -897,15 +897,15 @@ export class BattleEngine {
 
     // Top Battle Message Banner
     if (this.bannerText && this.bannerTimer > 0) {
-      ctx.fillStyle = 'rgba(11, 24, 82, 0.9)';
-      ctx.fillRect(28, 12, width - 56, 30);
-      ctx.strokeStyle = '#e2ecff';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(28, 12, width - 56, 30);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 12px monospace';
+      ctx.fillStyle = 'rgba(26, 20, 15, 0.92)';
+      ctx.fillRect(28, 12, width - 56, 28);
+      ctx.strokeStyle = '#c49f5e';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(28, 12, width - 56, 28);
+      ctx.fillStyle = '#f2e6cf';
+      ctx.font = 'bold 12px Georgia, serif';
       ctx.textAlign = 'center';
-      ctx.fillText(this.bannerText, width / 2, 31);
+      ctx.fillText(this.bannerText, width / 2, 30);
       ctx.textAlign = 'left';
     }
 

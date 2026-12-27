@@ -752,44 +752,45 @@ document.querySelectorAll('[data-dir]').forEach((btn) => {
 
 function renderTitleBackdrop(time) {
   const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  grad.addColorStop(0, '#070b24');
-  grad.addColorStop(0.6, '#14245e');
-  grad.addColorStop(1, '#050819');
+  grad.addColorStop(0, '#14100d');
+  grad.addColorStop(0.58, '#241d17');
+  grad.addColorStop(1, '#0e0b09');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Shimmering stars
-  for (let i = 0; i < 48; i++) {
-    const x = (i * 83 + time * 0.008 * ((i % 3) + 1)) % canvas.width;
+  // Drifting warm ember & starlight motes
+  for (let i = 0; i < 44; i++) {
+    const x = (i * 83 + time * 0.007 * ((i % 3) + 1)) % canvas.width;
     const y = (i * 47) % canvas.height;
-    const alpha = 0.3 + 0.55 * Math.abs(Math.sin(time * 0.002 + i));
-    ctx.fillStyle = `rgba(180, 225, 255, ${alpha})`;
+    const alpha = 0.22 + 0.45 * Math.abs(Math.sin(time * 0.002 + i));
+    ctx.fillStyle = `rgba(232, 206, 152, ${alpha})`;
     ctx.fillRect(x, y, 2, 2);
   }
 
   // Glowing Crystal emblem
   const cx = canvas.width / 2;
-  const cy = canvas.height / 2 - 48 + Math.sin(time * 0.003) * 6;
-  const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 90);
-  glow.addColorStop(0, 'rgba(76, 201, 240, 0.55)');
-  glow.addColorStop(1, 'rgba(76, 201, 240, 0)');
+  const cy = canvas.height / 2 - 48 + Math.sin(time * 0.0025) * 5;
+  const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 96);
+  glow.addColorStop(0, 'rgba(216, 174, 98, 0.35)');
+  glow.addColorStop(0.55, 'rgba(116, 198, 212, 0.16)');
+  glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(cx, cy, 90, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 96, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#4cc9f0';
+  ctx.fillStyle = '#6db8c4';
   ctx.beginPath();
-  ctx.moveTo(cx, cy - 36);
-  ctx.lineTo(cx + 22, cy);
-  ctx.lineTo(cx, cy + 36);
-  ctx.lineTo(cx - 22, cy);
+  ctx.moveTo(cx, cy - 34);
+  ctx.lineTo(cx + 20, cy);
+  ctx.lineTo(cx, cy + 34);
+  ctx.lineTo(cx - 20, cy);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#caf0f8';
+  ctx.fillStyle = '#dceef0';
   ctx.beginPath();
-  ctx.moveTo(cx, cy - 36);
-  ctx.lineTo(cx + 22, cy);
+  ctx.moveTo(cx, cy - 34);
+  ctx.lineTo(cx + 20, cy);
   ctx.lineTo(cx, cy);
   ctx.closePath();
   ctx.fill();
