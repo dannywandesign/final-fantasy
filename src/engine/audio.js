@@ -1,22 +1,22 @@
 /**
- * Retro Web Audio Synthesizer
- * ---------------------------
- * Generates classic 16-bit JRPG menu chirps, sword slashes, magic chimes,
- * healing sparkles, and victory fanfare with zero external audio files.
+ * Dopamine Web Audio Synthesizer
+ * ------------------------------
+ * Escalating sound design so common pulls feel snappy and
+ * rare / mythic / 1-in-10B pulls feel unforgettable!
  */
 
-class RetroAudio {
+class SoundEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
   }
 
-  ensureContext() {
+  ensure() {
     if (this.muted) return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      this.ctx = new AC();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -29,8 +29,8 @@ class RetroAudio {
     return this.muted;
   }
 
-  tone(freq, duration = 0.08, type = 'square', gainVal = 0.08, delay = 0, slideTo = null) {
-    const ctx = this.ensureContext();
+  tone(freq, dur, type = 'sine', gainVal = 0.08, delay = 0, slideTo = null) {
+    const ctx = this.ensure();
     if (!ctx) return;
     const now = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
@@ -38,80 +38,77 @@ class RetroAudio {
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
     if (slideTo) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + duration);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), now + dur);
     }
     gain.gain.setValueAtTime(gainVal, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + duration + 0.01);
+    osc.stop(now + dur + 0.02);
   }
 
-  cursor() {
-    this.tone(760, 0.045, 'square', 0.05);
+  buy() {
+    this.tone(587, 0.06, 'triangle', 0.07, 0);
+    this.tone(880, 0.1, 'triangle', 0.07, 0.05);
   }
 
-  confirm() {
-    this.tone(880, 0.05, 'square', 0.06, 0);
-    this.tone(1174, 0.07, 'square', 0.06, 0.045);
-  }
-
-  cancel() {
-    this.tone(420, 0.06, 'triangle', 0.07, 0, 260);
-  }
-
-  error() {
-    this.tone(180, 0.12, 'sawtooth', 0.06, 0, 130);
-  }
-
-  atbReady() {
-    this.tone(660, 0.06, 'triangle', 0.06, 0);
-    this.tone(990, 0.09, 'triangle', 0.06, 0.055);
-  }
-
-  hit() {
-    this.tone(240, 0.09, 'sawtooth', 0.09, 0, 75);
-    this.tone(150, 0.11, 'square', 0.07, 0.03, 55);
-  }
-
-  magic() {
-    [523, 659, 784, 1046].forEach((f, i) => {
-      this.tone(f, 0.1, 'triangle', 0.065, i * 0.045);
+  potion() {
+    [440, 554, 659, 880, 1108].forEach((f, i) => {
+      this.tone(f, 0.12, 'sine', 0.065, i * 0.045);
     });
   }
 
-  heal() {
-    [587, 740, 880, 1175].forEach((f, i) => {
-      this.tone(f, 0.13, 'sine', 0.07, i * 0.055);
+  evolve() {
+    [261, 329, 392, 523, 659, 784, 1046].forEach((f, i) => {
+      this.tone(f, 0.22, 'triangle', 0.08, i * 0.06);
     });
   }
 
-  encounter() {
-    [330, 392, 494, 659, 494, 659, 784].forEach((f, i) => {
-      this.tone(f, 0.06, 'sawtooth', 0.06, i * 0.045);
-    });
-  }
-
-  victory() {
-    // Classic upbeat JRPG fanfare cadence (original melody)
-    const notes = [
-      [523, 0.11, 0.0],
-      [523, 0.11, 0.12],
-      [523, 0.11, 0.24],
-      [659, 0.26, 0.36],
-      [587, 0.18, 0.64],
-      [659, 0.18, 0.84],
-      [784, 0.42, 1.04],
-    ];
-    notes.forEach(([f, dur, delay]) => this.tone(f, dur, 'square', 0.06, delay));
-  }
-
-  chest() {
-    [523, 659, 784, 1046].forEach((f, i) => {
-      this.tone(f, 0.12, 'square', 0.055, i * 0.07);
+  /** Plays rarity-scaled audio feedback based on fxLevel (0..8). */
+  pull(fxLevel, isSurge = false) {
+    if (fxLevel <= 0) {
+      // Snappy tactile pop
+      this.tone(isSurge ? 440 : 320, 0.055, 'triangle', 0.065, 0, isSurge ? 660 : 480);
+      return;
+    }
+    if (fxLevel === 1) {
+      // Uncommon crisp sparkle
+      this.tone(440, 0.07, 'triangle', 0.07, 0);
+      this.tone(660, 0.1, 'sine', 0.07, 0.045);
+      return;
+    }
+    if (fxLevel === 2) {
+      // Rare chime arpeggio
+      [523, 659, 784].forEach((f, i) => this.tone(f, 0.14, 'triangle', 0.075, i * 0.05));
+      return;
+    }
+    if (fxLevel === 3) {
+      // Epic chord + shimmer
+      this.tone(196, 0.25, 'sawtooth', 0.05, 0, 98);
+      [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.08, i * 0.055));
+      return;
+    }
+    if (fxLevel === 4) {
+      // Legendary fanfare + bass impact
+      this.tone(140, 0.35, 'sawtooth', 0.08, 0, 55);
+      [523, 659, 784, 988, 1318].forEach((f, i) => this.tone(f, 0.28, 'triangle', 0.085, i * 0.065));
+      return;
+    }
+    if (fxLevel === 5) {
+      // Mythic boom + radiant swell
+      this.tone(110, 0.45, 'sawtooth', 0.1, 0, 42);
+      [440, 554, 659, 880, 1108, 1318].forEach((f, i) => this.tone(f, 0.36, 'triangle', 0.09, i * 0.07));
+      return;
+    }
+    // Celestial / Cosmic / Singularity cinematic cascade
+    this.tone(90, 0.7, 'sawtooth', 0.11, 0, 32);
+    const notes = [392, 494, 587, 784, 988, 1175, 1568, 1976];
+    notes.forEach((f, i) => {
+      this.tone(f, 0.5, 'sine', 0.09, i * 0.075);
+      this.tone(f * 0.5, 0.5, 'triangle', 0.05, i * 0.075);
     });
   }
 }
 
-export const audio = new RetroAudio();
+export const sound = new SoundEngine();

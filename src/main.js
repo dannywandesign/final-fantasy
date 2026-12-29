@@ -1,833 +1,663 @@
 /**
- * Crystal Echoes — Final Fantasy Web RPG Template
- * -----------------------------------------------
- * Entry point tying together the Title Screen, Overworld exploration,
- * ATB Wait-Mode battles, Camp Menu, Item Shop, Dialogue, and Save/Load.
+ * LUCK BOX — RNG Card Clicker Engine
+ * ----------------------------------
+ * Press the center box to pull cards from 1 in 2 up to 1 in 10,000,000,000!
+ * Earn cash on every pull, trigger 10th-pull Lucky Surges, drink luck potions,
+ * evolve the box itself, and unlock every card in the collection.
  */
 
-import { createParty, expForNextLevel } from './data/party.js';
-import { SPELLS, SKILLS, LIMITS } from './data/spells.js';
-import { ITEMS, createInitialInventory } from './data/items.js';
-import { OverworldEngine } from './engine/overworld.js';
-import { BattleEngine } from './engine/battle.js';
-import { audio } from './engine/audio.js';
+import { CARDS, RARITY_TIERS, rollCard, formatShort, formatOdds } from './data/cards.js';
+import {
+  UPGRADES,
+  BOX_TIERS,
+  POTIONS,
+  getUpgradeCost,
+  getLuckUpgradeMult,
+  getCashUpgradeMult,
+  getAutoRate,
+  getSurgeMult,
+  formatMult,
+} from './data/shop.js';
+import { sound } from './engine/audio.js';
+import { VFXCanvas } from './engine/vfx.js';
 
-const SAVE_KEY = 'crystal_echoes_ff_template_v1';
+const SAVE_KEY = 'luck_box_rng_save_v1';
 
-// --- DOM References ---
-const canvas = document.getElementById('game-canvas');
-const ctx = canvas.getContext('2d');
+// --- DOM Elements ---
+const vfx = new VFXCanvas(document.getElementById('vfx-canvas'));
 
-const elTitleOverlay = document.getElementById('title-overlay');
-const elContinueBtn = document.getElementById('btn-continue');
-const elHudTop = document.getElementById('hud-top');
-const elZoneName = document.getElementById('zone-name');
-const elGilDisplay = document.getElementById('gil-display');
-const elDangerFill = document.getElementById('danger-fill');
-const elDangerWrap = document.getElementById('danger-wrap');
-const elWaitToggle = document.getElementById('btn-wait-mode');
+const elCash = document.getElementById('stat-cash');
+const elLuck = document.getElementById('stat-luck');
+const elBest = document.getElementById('stat-best');
+const elPulls = document.getElementById('stat-pulls');
+const elColCount = document.getElementById('collection-count');
+
+const elLeftIndex = document.getElementById('left-index');
+const elLeftHistory = document.getElementById('left-history');
+const elShopUpgrades = document.getElementById('shop-upgrades');
+const elShopBoxes = document.getElementById('shop-boxes');
+const elShopPotions = document.getElementById('shop-potions');
+
+const elBuffs = document.getElementById('active-buffs');
+const elSpotlight = document.getElementById('card-spotlight');
+const elCardTier = document.getElementById('card-tier');
+const elCardTag = document.getElementById('card-tag');
+const elCardIcon = document.getElementById('card-icon');
+const elCardName = document.getElementById('card-name');
+const elCardOdds = document.getElementById('card-odds');
+const elCardFlavor = document.getElementById('card-flavor');
+const elCardPayout = document.getElementById('card-payout');
+
+const elBoxWrap = document.querySelector('.box-wrap');
+const elBox = document.getElementById('luck-box');
+const elBoxEmblem = document.getElementById('box-emblem');
+const elBoxTierName = document.getElementById('box-tier-name');
+const elSurgeTitle = document.getElementById('surge-title');
+const elSurgeMultLabel = document.getElementById('surge-mult-label');
+const elSurgePips = document.getElementById('surge-pips');
+
+const elCutscene = document.getElementById('cutscene-overlay');
+const elCutCard = document.getElementById('cutscene-card');
+const elCutBadge = document.getElementById('cutscene-badge');
+const elCutIcon = document.getElementById('cutscene-icon');
+const elCutName = document.getElementById('cutscene-name');
+const elCutOdds = document.getElementById('cutscene-odds');
+const elCutFlavor = document.getElementById('cutscene-flavor');
+const elCutCash = document.getElementById('cutscene-cash');
+const elCutClose = document.getElementById('btn-cutscene-close');
+
+const elSkipCutscene = document.getElementById('chk-skip-cutscene');
 const elSoundBtn = document.getElementById('btn-sound');
+const elResetBtn = document.getElementById('btn-reset');
 
-const elOverworldBar = document.getElementById('overworld-bar');
-const elBattlePanel = document.getElementById('battle-panel');
-const elBattleCommands = document.getElementById('battle-commands');
-const elBattleSubmenu = document.getElementById('battle-submenu');
-const elBattleParty = document.getElementById('battle-party');
-
-const elModal = document.getElementById('modal-overlay');
-const elModalTitle = document.getElementById('modal-title');
-const elModalBody = document.getElementById('modal-body');
-const elModalActions = document.getElementById('modal-actions');
-
-const elDialogue = document.getElementById('dialogue-box');
-const elDialogueText = document.getElementById('dialogue-text');
-
-// --- Core Game State ---
-const state = {
-  mode: 'title', // 'title' | 'overworld' | 'battle'
-  party: createParty(),
-  inventory: createInitialInventory(),
-  gil: 100,
-  dialogueQueue: [],
-  modalOpen: false,
-  lastTime: performance.now(),
-  quickDemo: false,
-};
-
-// --- Engines ---
-const overworld = new OverworldEngine({
-  onEncounter: (zone) => startBattle(zone),
-  onDialogue: (lines) => openDialogue(lines),
-  onInn: () => openInnModal(),
-  onShop: () => openShopModal(),
-  onBoss: (alreadyDefeated) => openBossPrompt(alreadyDefeated),
-  onChest: (chest) => {
-    const item = ITEMS[chest.itemId];
-    state.inventory[chest.itemId] = (state.inventory[chest.itemId] || 0) + chest.qty;
-    state.gil += chest.gil;
-    updateTopHud();
-    openDialogue([`Opened the chest! Found ${chest.qty}x ${item.name} and ${chest.gil} Gil!`]);
-  },
-  onZoneChange: (zoneName, danger) => {
-    elZoneName.textContent = zoneName;
-    elDangerFill.style.width = `${Math.min(100, danger)}%`;
-    elDangerFill.style.background =
-      danger > 70 ? '#ff4d6d' : danger > 40 ? '#ffd166' : '#52b788';
-  },
-});
-
-const battle = new BattleEngine({
-  onVictory: (summary) => handleBattleVictory(summary),
-  onDefeat: () => handleBattleDefeat(),
-  onFlee: () => {
-    enterOverworld();
-    openDialogue(['Got away safely!']);
-  },
-  onStateChange: () => renderBattleUI(),
-});
-
-// --- Mode Transitions ---
-
-function updateTopHud() {
-  elGilDisplay.textContent = `${state.gil} Gil`;
-  elZoneName.textContent =
-    state.mode === 'battle'
-      ? `BATTLE — ${battle.zone.toUpperCase()}`
-      : overworld.getCurrentZoneName();
-  elDangerWrap.classList.toggle('hidden', state.mode !== 'overworld');
-  elWaitToggle.classList.toggle('hidden', state.mode !== 'battle');
-  elWaitToggle.textContent = battle.waitMode ? 'ATB: WAIT' : 'ATB: ACTIVE';
+// --- Game State ---
+function createFreshState() {
+  return {
+    cash: 0,
+    totalPulls: 0,
+    surgeCounter: 0, // 0..9; when 9 -> next pull is 10th SURGE!
+    bestOdds: 0,
+    boxTier: 0,
+    upgrades: { luck: 0, cash: 0, auto: 0, multi: 0, surge: 0 },
+    discovered: {}, // cardId -> count
+    history: [], // recent pulls [{ id, odds, cash }]
+    timedBuffs: [], // [{ id, name, luckMult, remaining, color }]
+    nextPullBuff: null, // { id, name, luckMult, color }
+  };
 }
 
-function enterOverworld() {
-  state.mode = 'overworld';
-  state.quickDemo = false;
-  elTitleOverlay.classList.add('hidden');
-  elHudTop.classList.remove('hidden');
-  elOverworldBar.classList.remove('hidden');
-  elBattlePanel.classList.add('hidden');
-  updateTopHud();
-}
+let state = loadState();
+let cutsceneOpen = false;
+let autoAccum = 0;
+let saveAccum = 0;
 
-function startNewGame() {
-  audio.confirm();
-  state.party = createParty();
-  state.inventory = createInitialInventory();
-  state.gil = 100;
-  overworld.reset();
-  enterOverworld();
-  openDialogue([
-    'Welcome to CRYSTAL ECHOES! Move with WASD / Arrow Keys (or the D-Pad below).',
-    'Talk to Elder Cid & Scholar Tara in Alden Village, visit the Inn & Shop, then cross the Northern Bridge to face the Crystal Behemoth!',
-  ]);
-}
-
-function loadSavedGame() {
+function loadState() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw);
-    state.party = saved.party;
-    state.inventory = saved.inventory;
-    state.gil = saved.gil;
-    overworld.reset(saved.overworld);
-    audio.confirm();
-    enterOverworld();
-    openDialogue(['Save file loaded! Welcome back, warriors of the Crystal.']);
+    if (!raw) return createFreshState();
+    const parsed = JSON.parse(raw);
+    const fresh = createFreshState();
+    return {
+      ...fresh,
+      ...parsed,
+      upgrades: { ...fresh.upgrades, ...(parsed.upgrades || {}) },
+      discovered: parsed.discovered || {},
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 40) : [],
+      timedBuffs: Array.isArray(parsed.timedBuffs) ? parsed.timedBuffs : [],
+      nextPullBuff: parsed.nextPullBuff || null,
+    };
   } catch {
-    audio.error();
+    return createFreshState();
   }
 }
 
-function saveGame() {
-  const payload = {
-    party: state.party,
-    inventory: state.inventory,
-    gil: state.gil,
-    overworld: overworld.exportState(),
+function saveState() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+// --- Derived Multipliers ---
+
+function getBaseLuck() {
+  const box = BOX_TIERS[state.boxTier] || BOX_TIERS[0];
+  let mult = getLuckUpgradeMult(state.upgrades.luck) * box.luckMult;
+  for (const b of state.timedBuffs) {
+    mult *= b.luckMult;
+  }
+  return mult;
+}
+
+function getEffectiveLuckPreview() {
+  let luck = getBaseLuck();
+  if (state.surgeCounter >= 9) {
+    luck *= getSurgeMult(state.upgrades.surge);
+  }
+  if (state.nextPullBuff) {
+    luck *= state.nextPullBuff.luckMult;
+  }
+  return luck;
+}
+
+function getCashMultiplier() {
+  const box = BOX_TIERS[state.boxTier] || BOX_TIERS[0];
+  return getCashUpgradeMult(state.upgrades.cash) * box.cashMult;
+}
+
+// --- Core Pull Logic ---
+
+function getBoxCenter() {
+  const rect = elBox.getBoundingClientRect();
+  return {
+    x: rect.left + rect.width / 2,
+    y: rect.top + rect.height / 2,
   };
-  localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
-  audio.confirm();
-  refreshContinueButton();
-  openDialogue(['Progress saved to browser storage!']);
 }
 
-function refreshContinueButton() {
-  const hasSave = Boolean(localStorage.getItem(SAVE_KEY));
-  elContinueBtn.classList.toggle('hidden', !hasSave);
+function triggerPull(isAuto = false, clickCoords = null) {
+  if (cutsceneOpen) return;
+
+  const isSurge = state.surgeCounter >= 9;
+  const surgeMult = isSurge ? getSurgeMult(state.upgrades.surge) : 1;
+  const oneShot = state.nextPullBuff;
+
+  let effectiveLuck = getBaseLuck() * surgeMult;
+  if (oneShot) {
+    effectiveLuck *= oneShot.luckMult;
+    state.nextPullBuff = null;
+  }
+
+  // Advance surge meter
+  state.surgeCounter = isSurge ? 0 : state.surgeCounter + 1;
+
+  // Multi-pull: roll N cards per click, pay out all, spotlight the rarest!
+  const pullCount = isAuto ? 1 : 1 + state.upgrades.multi;
+  const cashMult = getCashMultiplier();
+
+  let bestCard = null;
+  let totalCash = 0;
+  let hadNewDiscovery = false;
+  let hadNewBest = false;
+
+  for (let i = 0; i < pullCount; i++) {
+    const card = rollCard(effectiveLuck);
+    const earned = Math.max(1, Math.round(card.value * cashMult));
+    totalCash += earned;
+    state.totalPulls += 1;
+
+    const prevCount = state.discovered[card.id] || 0;
+    state.discovered[card.id] = prevCount + 1;
+    const isNew = prevCount === 0;
+
+    if (!bestCard || card.odds > bestCard.odds) {
+      bestCard = card;
+      hadNewDiscovery = isNew;
+    } else if (card.id === bestCard.id && isNew) {
+      hadNewDiscovery = true;
+    }
+
+    if (card.odds > state.bestOdds) {
+      state.bestOdds = card.odds;
+      hadNewBest = true;
+    }
+  }
+
+  state.cash += totalCash;
+  state.history.unshift({
+    id: bestCard.id,
+    name: bestCard.name,
+    icon: bestCard.icon,
+    odds: bestCard.odds,
+    tier: bestCard.tier,
+    cash: totalCash,
+    surge: isSurge,
+  });
+  if (state.history.length > 40) state.history.pop();
+
+  // Tactile box bounce
+  elBox.classList.remove('pressed');
+  void elBox.offsetWidth;
+  if (!isAuto) {
+    elBox.classList.add('pressed');
+    setTimeout(() => elBox.classList.remove('pressed'), 90);
+  }
+
+  // Visual & Audio Juice!
+  const tierInfo = RARITY_TIERS[bestCard.tier];
+  const origin = clickCoords || getBoxCenter();
+  sound.pull(tierInfo.fxLevel, isSurge);
+  vfx.burst(
+    origin.x,
+    origin.y,
+    tierInfo.color,
+    tierInfo.fxLevel,
+    `+$${formatShort(totalCash)}${pullCount > 1 ? ` (${pullCount}x)` : ''}`
+  );
+
+  // Update Spotlight Card
+  renderCardSpotlight(bestCard, tierInfo, totalCash, pullCount, hadNewBest, hadNewDiscovery, isSurge);
+
+  // Dramatic Cutscene for thrilling rare pulls!
+  const shouldCutscene =
+    !elSkipCutscene.checked &&
+    (tierInfo.fxLevel >= 5 || (hadNewDiscovery && tierInfo.fxLevel >= 2) || (hadNewBest && tierInfo.fxLevel >= 3));
+
+  if (shouldCutscene) {
+    openCutscene(bestCard, tierInfo, totalCash, hadNewBest ? 'NEW BEST PULL!' : `${tierInfo.label} DISCOVERY!`);
+  }
+
+  renderTopStats();
+  renderSurgeMeter();
+  renderBuffs();
+  renderCollection();
+  renderHistory();
+  refreshShopAffordability();
 }
 
-function startBattle(zone = 'meadow', quickDemo = false) {
-  state.mode = 'battle';
-  state.quickDemo = quickDemo;
-  overworld.clearInput();
-  elTitleOverlay.classList.add('hidden');
-  elHudTop.classList.remove('hidden');
-  elOverworldBar.classList.add('hidden');
-  elBattlePanel.classList.remove('hidden');
-  battle.start(state.party, state.inventory, zone);
-  updateTopHud();
-  renderBattleUI();
-}
+function renderCardSpotlight(card, tier, totalCash, pullCount, isBest, isNew, isSurge) {
+  elSpotlight.classList.remove('empty', 'pop', 'shake');
+  void elSpotlight.offsetWidth;
 
-// --- Dialogue System ---
+  elSpotlight.style.setProperty('--card-color', tier.color);
+  elSpotlight.style.setProperty('--card-glow', tier.glow);
 
-function openDialogue(lines) {
-  state.dialogueQueue = [...lines];
-  elDialogue.classList.remove('hidden');
-  elDialogueText.textContent = state.dialogueQueue.shift();
-}
+  elCardTier.textContent = isSurge ? `${tier.label} · ⚡ SURGE` : tier.label;
+  elCardIcon.textContent = card.icon;
+  elCardName.textContent = card.name;
+  elCardOdds.textContent = formatOdds(card.odds);
+  elCardFlavor.textContent = card.flavor;
+  elCardPayout.textContent = `+$${formatShort(totalCash)}${pullCount > 1 ? ` across ${pullCount} cards` : ''}`;
 
-function advanceDialogue() {
-  if (elDialogue.classList.contains('hidden')) return;
-  audio.cursor();
-  if (state.dialogueQueue.length > 0) {
-    elDialogueText.textContent = state.dialogueQueue.shift();
+  if (isBest) {
+    elCardTag.textContent = 'NEW BEST!';
+    elCardTag.classList.remove('hidden');
+  } else if (isNew) {
+    elCardTag.textContent = 'NEW!';
+    elCardTag.classList.remove('hidden');
   } else {
-    elDialogue.classList.add('hidden');
+    elCardTag.classList.add('hidden');
+  }
+
+  elSpotlight.classList.add(tier.fxLevel >= 3 ? 'shake' : 'pop');
+}
+
+function openCutscene(card, tier, totalCash, headline) {
+  cutsceneOpen = true;
+  elCutscene.style.setProperty('--cut-color', tier.color);
+  elCutscene.style.setProperty('--cut-glow', tier.glow);
+  elCutBadge.textContent = headline;
+  elCutIcon.textContent = card.icon;
+  elCutName.textContent = card.name;
+  elCutOdds.textContent = formatOdds(card.odds);
+  elCutFlavor.textContent = card.flavor;
+  elCutCash.textContent = `+$${formatShort(totalCash)}`;
+  elCutscene.classList.remove('hidden');
+
+  // Extra celebratory fireworks around the cutscene card
+  const cx = window.innerWidth / 2;
+  const cy = window.innerHeight / 2;
+  vfx.burst(cx, cy, tier.color, Math.min(8, tier.fxLevel + 2));
+}
+
+function closeCutscene() {
+  cutsceneOpen = false;
+  elCutscene.classList.add('hidden');
+}
+
+// --- Rendering Functions ---
+
+function renderTopStats() {
+  elCash.textContent = `$${formatShort(state.cash)}`;
+  elLuck.textContent = formatMult(getEffectiveLuckPreview());
+  elBest.textContent = state.bestOdds > 0 ? `1 in ${formatShort(state.bestOdds)}` : '—';
+  elPulls.textContent = formatShort(state.totalPulls);
+  elColCount.textContent = `${Object.keys(state.discovered).length}/${CARDS.length}`;
+}
+
+function renderBoxAppearance() {
+  const box = BOX_TIERS[state.boxTier] || BOX_TIERS[0];
+  elBox.style.setProperty('--box-color', box.color);
+  elBox.style.setProperty('--box-accent', box.accent);
+  elBox.style.setProperty('--box-glow', `${box.color}66`);
+  elBoxEmblem.textContent = box.badge;
+  elBoxTierName.textContent = `${box.name} (${formatMult(box.luckMult)} Luck)`;
+  elBoxTierName.style.setProperty('--box-accent', box.accent);
+}
+
+function renderSurgeMeter() {
+  const mult = getSurgeMult(state.upgrades.surge);
+  const ready = state.surgeCounter >= 9;
+  elSurgeTitle.textContent = ready ? '⚡ LUCKY SURGE READY!' : 'LUCKY SURGE';
+  elSurgeMultLabel.textContent = ready ? `NEXT PULL: ${formatMult(mult)}!` : `${formatMult(mult)} on 10th pull`;
+  elBoxWrap.classList.toggle('surge-ready', ready);
+
+  if (elSurgePips.children.length !== 10) {
+    elSurgePips.innerHTML = '';
+    for (let i = 0; i < 10; i++) {
+      const pip = document.createElement('div');
+      pip.className = `surge-pip ${i === 9 ? 'final' : ''}`;
+      elSurgePips.appendChild(pip);
+    }
+  }
+  for (let i = 0; i < 10; i++) {
+    const filled = ready ? true : i < state.surgeCounter;
+    elSurgePips.children[i].classList.toggle('filled', filled);
   }
 }
 
-// --- Modal System (Inn, Shop, Party Menu, Victory, Game Over, Help) ---
-
-function openModal(title, bodyHtml, buttons) {
-  state.modalOpen = true;
-  overworld.clearInput();
-  elModalTitle.textContent = title;
-  elModalBody.innerHTML = bodyHtml;
-  elModalActions.innerHTML = '';
-  buttons.forEach((btn) => {
-    const b = document.createElement('button');
-    b.className = `ff-btn ${btn.primary ? 'ff-btn-primary' : ''}`;
-    b.textContent = btn.label;
-    b.addEventListener('click', () => {
-      audio.confirm();
-      btn.onClick();
-    });
-    elModalActions.appendChild(b);
-  });
-  elModal.classList.remove('hidden');
-}
-
-function closeModal() {
-  state.modalOpen = false;
-  elModal.classList.add('hidden');
-}
-
-function openInnModal() {
-  const cost = 15;
-  const canAfford = state.gil >= cost;
-  openModal(
-    'Alden Inn',
-    `<p>Welcome, weary travelers! Rest for the night to fully restore all party HP &amp; MP?</p>
-     <p class="muted">Cost: <strong>${canAfford ? `${cost} Gil` : 'Free (on the house!)'}</strong> — Your Gil: ${state.gil}</p>`,
-    [
-      {
-        label: 'Rest & Save',
-        primary: true,
-        onClick: () => {
-          if (canAfford) state.gil -= cost;
-          state.party.forEach((h) => {
-            h.hp = h.maxHp;
-            h.mp = h.maxMp;
-          });
-          audio.heal();
-          updateTopHud();
-          closeModal();
-          saveGame();
-        },
-      },
-      { label: 'Leave', onClick: closeModal },
-    ]
-  );
-}
-
-function openShopModal() {
-  const renderShop = () => {
-    const rows = Object.values(ITEMS)
-      .map(
-        (item) => `
-        <div class="shop-row">
-          <div>
-            <strong>${item.name}</strong> <span class="badge">Owned: ${state.inventory[item.id] || 0}</span>
-            <div class="muted small">${item.desc}</div>
-          </div>
-          <button class="ff-btn ff-btn-sm" data-buy="${item.id}" ${state.gil < item.price ? 'disabled' : ''}>
-            Buy (${item.price}G)
-          </button>
-        </div>`
-      )
-      .join('');
-
-    openModal(
-      `Alden Item Shop — ${state.gil} Gil`,
-      `<div class="shop-list">${rows}</div>`,
-      [{ label: 'Done', primary: true, onClick: closeModal }]
+function renderBuffs() {
+  const pills = [];
+  if (state.nextPullBuff) {
+    pills.push(
+      `<span class="buff-pill" style="border-color:${state.nextPullBuff.color}">⚡ NEXT PULL: ${formatMult(
+        state.nextPullBuff.luckMult
+      )} (${state.nextPullBuff.name})</span>`
     );
-
-    elModalBody.querySelectorAll('[data-buy]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.buy;
-        const item = ITEMS[id];
-        if (state.gil >= item.price) {
-          state.gil -= item.price;
-          state.inventory[id] = (state.inventory[id] || 0) + 1;
-          audio.confirm();
-          updateTopHud();
-          renderShop();
-        } else {
-          audio.error();
-        }
-      });
-    });
-  };
-  renderShop();
-}
-
-function openPartyMenu() {
-  if (state.mode !== 'overworld' || state.modalOpen) return;
-  const renderCamp = () => {
-    const cards = state.party
-      .map(
-        (h, idx) => `
-        <div class="party-card">
-          <div class="party-card-head">
-            <strong>${h.name}</strong>
-            <span class="badge">Lv.${h.level} ${h.job}</span>
-          </div>
-          <div class="stat-line">HP: ${h.hp}/${h.maxHp} &nbsp;|&nbsp; MP: ${h.mp}/${h.maxMp}</div>
-          <div class="stat-line muted small">
-            ATK ${h.atk} · DEF ${h.def} · MAG ${h.mag} · SPD ${h.speed} · EXP ${h.exp}/${expForNextLevel(h.level)}
-          </div>
-          <div class="party-card-actions">
-            <button class="ff-btn ff-btn-sm" data-potion="${idx}" ${(state.inventory.potion || 0) <= 0 || h.hp <= 0 || h.hp >= h.maxHp ? 'disabled' : ''}>
-              Potion (${state.inventory.potion || 0})
-            </button>
-            <button class="ff-btn ff-btn-sm" data-cure="${idx}" ${h.hp <= 0 || h.hp >= h.maxHp ? 'disabled' : ''}>
-              Seraph Cure (4MP)
-            </button>
-          </div>
-        </div>`
-      )
-      .join('');
-
-    openModal(
-      `Party & Camp — ${state.gil} Gil`,
-      `<div class="party-grid">${cards}</div>`,
-      [
-        { label: 'Save Game', onClick: () => { closeModal(); saveGame(); } },
-        { label: 'Close', primary: true, onClick: closeModal },
-      ]
+  }
+  for (const b of state.timedBuffs) {
+    pills.push(
+      `<span class="buff-pill" style="border-color:${b.color}">🧪 ${b.name} ${formatMult(
+        b.luckMult
+      )} · ${Math.ceil(b.remaining)}s</span>`
     );
-
-    elModalBody.querySelectorAll('[data-potion]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const hero = state.party[Number(btn.dataset.potion)];
-        if ((state.inventory.potion || 0) > 0 && hero.hp > 0 && hero.hp < hero.maxHp) {
-          state.inventory.potion -= 1;
-          hero.hp = Math.min(hero.maxHp, hero.hp + ITEMS.potion.amount);
-          audio.heal();
-          renderCamp();
-        }
-      });
-    });
-
-    elModalBody.querySelectorAll('[data-cure]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const hero = state.party[Number(btn.dataset.cure)];
-        const healer = state.party.find((m) => m.id === 'aeris' && m.hp > 0 && m.mp >= 4);
-        if (healer && hero.hp > 0 && hero.hp < hero.maxHp) {
-          healer.mp -= 4;
-          hero.hp = Math.min(hero.maxHp, hero.hp + Math.round(healer.mag * 3.8));
-          audio.heal();
-          renderCamp();
-        } else {
-          audio.error();
-        }
-      });
-    });
-  };
-  renderCamp();
+  }
+  elBuffs.innerHTML = pills.join('');
 }
 
-function openBossPrompt(alreadyDefeated) {
-  openModal(
-    'Crystal Shrine',
-    alreadyDefeated
-      ? '<p>The Shrine glows calmly. Would you like to challenge the <strong>Crystal Behemoth</strong> again for practice?</p>'
-      : '<p>A menacing roar echoes from the corrupted crystal! Challenge the <strong>Crystal Behemoth</strong>?</p><p class="muted small">Tip: Level 2–3 and a stock of Potions/Phoenix Downs are recommended!</p>',
-    [
-      {
-        label: 'Fight Boss!',
-        primary: true,
-        onClick: () => {
-          closeModal();
-          startBattle('boss');
-        },
-      },
-      { label: 'Step Back', onClick: closeModal },
-    ]
-  );
+function renderCollection() {
+  elLeftIndex.innerHTML = CARDS.map((card) => {
+    const count = state.discovered[card.id] || 0;
+    const tier = RARITY_TIERS[card.tier];
+    const unlocked = count > 0;
+    return `
+      <div class="col-row ${unlocked ? 'unlocked' : 'locked'}" style="--row-color:${tier.color}">
+        <span class="col-icon">${unlocked ? card.icon : '❓'}</span>
+        <div class="col-info">
+          <div class="col-name">${unlocked ? card.name : '???'}</div>
+          <div class="col-odds">${formatOdds(card.odds)} · ${tier.label}</div>
+        </div>
+        <span class="col-count">${unlocked ? `x${formatShort(count)}` : ''}</span>
+      </div>`;
+  }).join('');
 }
 
-function handleBattleVictory({ exp, gil, drops, levelUps, isBoss }) {
-  state.gil += gil;
-  drops.forEach((id) => {
-    state.inventory[id] = (state.inventory[id] || 0) + 1;
-  });
-
-  if (isBoss) overworld.bossDefeated = true;
-
-  const dropText = drops.length
-    ? `<p>Loot found: <strong>${drops.map((id) => ITEMS[id].name).join(', ')}</strong></p>`
-    : '';
-  const lvText = levelUps.length
-    ? `<div class="levelup-box">${levelUps
-        .map((l) => `★ ${l.heroName} reached Level ${l.newLevel}!`)
-        .join('<br/>')}</div>`
-    : '';
-  const bossBanner = isBoss
-    ? `<p class="gold-text"><strong>THE CRYSTAL IS RESTORED!</strong> You conquered the template boss — keep exploring or customize the code to build your own adventure!</p>`
-    : '';
-
-  openModal(
-    isBoss ? 'BOSS VICTORY!' : 'VICTORY!',
-    `${bossBanner}
-     <p>Gained <strong>${exp} EXP</strong> and <strong>${gil} Gil</strong>!</p>
-     ${dropText}
-     ${lvText}`,
-    [
-      {
-        label: state.quickDemo ? 'Another Battle' : 'Continue',
-        primary: true,
-        onClick: () => {
-          closeModal();
-          if (state.quickDemo) {
-            startBattle('forest', true);
-          } else {
-            enterOverworld();
-          }
-        },
-      },
-      ...(state.quickDemo
-        ? [{ label: 'Explore Overworld', onClick: () => { closeModal(); enterOverworld(); } }]
-        : []),
-    ]
-  );
-}
-
-function handleBattleDefeat() {
-  openModal(
-    'PARTY FALLEN',
-    '<p>Your party was overwhelmed in battle. Return to Alden Inn with full HP &amp; MP?</p>',
-    [
-      {
-        label: 'Revive at Alden Inn',
-        primary: true,
-        onClick: () => {
-          state.party.forEach((h) => {
-            h.hp = h.maxHp;
-            h.mp = h.maxMp;
-            h.limitGauge = 0;
-          });
-          overworld.x = 6;
-          overworld.y = 13;
-          overworld.renderX = 6;
-          overworld.renderY = 13;
-          closeModal();
-          enterOverworld();
-        },
-      },
-    ]
-  );
-}
-
-function openHelpModal() {
-  openModal(
-    'Controls & Template Guide',
-    `<ul class="help-list">
-       <li><strong>Move:</strong> WASD / Arrow Keys (or on-screen D-Pad)</li>
-       <li><strong>Interact / Confirm:</strong> Enter, Space, or Z (or click!)</li>
-       <li><strong>Party Menu:</strong> M &nbsp;|&nbsp; <strong>Cancel / Back:</strong> Esc or X</li>
-       <li><strong>ATB Combat:</strong> When a hero's ATB bar fills, choose Attack, Magic, Skill, Item, Defend, or Limit Break! Toggle <em>WAIT / ACTIVE</em> in the top bar anytime.</li>
-       <li><strong>Template Files:</strong> Edit <code>src/data/party.js</code>, <code>spells.js</code>, <code>enemies.js</code>, and <code>world.js</code> to build your own Final Fantasy adventure.</li>
-     </ul>`,
-    [{ label: 'Got It', primary: true, onClick: closeModal }]
-  );
-}
-
-// --- Battle HUD Rendering ---
-
-function renderBattleUI() {
-  if (state.mode !== 'battle') return;
-  const activeHero = battle.getActiveHero();
-
-  // 1. Party Status Rows (Right side of battle HUD)
-  elBattleParty.innerHTML = state.party
-    .map((h, idx) => {
-      const isActive = battle.activeHeroIndex === idx && h.hp > 0;
-      const isKo = h.hp <= 0;
-      const hpPct = Math.max(0, Math.min(100, (h.hp / h.maxHp) * 100));
-      const atbPct = Math.max(0, Math.min(100, h.atb));
-      const limPct = Math.max(0, Math.min(100, h.limitGauge));
+function renderHistory() {
+  if (!state.history.length) {
+    elLeftHistory.innerHTML = '<div class="shop-desc" style="padding:10px;text-align:center;">No pulls yet — click the box!</div>';
+    return;
+  }
+  elLeftHistory.innerHTML = state.history
+    .map((h) => {
+      const tier = RARITY_TIERS[h.tier];
       return `
-        <div class="battle-hero-row ${isActive ? 'active-turn' : ''} ${isKo ? 'ko' : ''}">
-          <div class="hero-name-col">
-            <span class="hero-name">${isActive ? '▶ ' : ''}${h.name}</span>
-            <span class="hero-lv">Lv${h.level}</span>
+        <div class="hist-row" style="--row-color:${tier.color}">
+          <div>
+            <strong>${h.icon} ${h.name}</strong>${h.surge ? ' ⚡' : ''}
+            <div class="hist-odds">${formatOdds(h.odds)}</div>
           </div>
-          <div class="hero-stat-col">
-            <span class="hp-val ${hpPct < 25 ? 'low' : ''}">HP ${h.hp}/${h.maxHp}</span>
-            <span class="mp-val">MP ${h.mp}/${h.maxMp}</span>
-          </div>
-          <div class="hero-bars-col">
-            <div class="bar-track" title="ATB Gauge">
-              <div class="bar-fill atb-fill ${atbPct >= 100 ? 'ready' : ''}" style="width:${atbPct}%"></div>
-            </div>
-            <div class="bar-track limit-track" title="Limit Break">
-              <div class="bar-fill limit-fill ${limPct >= 100 ? 'ready' : ''}" style="width:${limPct}%"></div>
-            </div>
-          </div>
+          <span style="color:#4ce38a;font-family:monospace;font-weight:700;">+$${formatShort(h.cash)}</span>
         </div>`;
     })
     .join('');
-
-  // 2. Command Panel (Left side of battle HUD)
-  if (!activeHero || battle.animating || battle.finished) {
-    elBattleCommands.classList.remove('hidden');
-    elBattleCommands.innerHTML = `<div class="waiting-msg">${
-      battle.finished ? 'Battle concluding...' : 'Charging ATB gauges...'
-    }</div>`;
-    elBattleSubmenu.classList.add('hidden');
-    return;
-  }
-
-  const limitReady = activeHero.limitGauge >= 100;
-  const cmds = [
-    { id: 'attack', label: 'Attack' },
-    ...(limitReady ? [{ id: 'limit', label: `★ ${LIMITS[activeHero.limit].name}`, gold: true }] : []),
-    { id: 'magic', label: 'Magic', disabled: !activeHero.spells.length },
-    { id: 'skill', label: 'Skill' },
-    { id: 'item', label: 'Item' },
-    { id: 'defend', label: 'Defend' },
-    { id: 'flee', label: 'Flee' },
-  ];
-
-  elBattleCommands.innerHTML = cmds
-    .map(
-      (c) => `
-      <button class="cmd-btn ${c.gold ? 'cmd-limit' : ''}" data-cmd="${c.id}" ${c.disabled ? 'disabled' : ''}>
-        ${c.label}
-      </button>`
-    )
-    .join('');
-
-  elBattleCommands.querySelectorAll('[data-cmd]').forEach((btn) => {
-    btn.addEventListener('click', () => battle.chooseRootCommand(btn.dataset.cmd));
-  });
-
-  // 3. Submenu (Magic / Skill / Item / Target)
-  if (battle.menuStage === 'root') {
-    elBattleCommands.classList.remove('hidden');
-    elBattleSubmenu.classList.add('hidden');
-    return;
-  }
-
-  elBattleCommands.classList.add('hidden');
-  elBattleSubmenu.classList.remove('hidden');
-
-  if (battle.menuStage === 'magic') {
-    const items = activeHero.spells.map((id) => SPELLS[id]);
-    elBattleSubmenu.innerHTML = `
-      <div class="submenu-head"><span>Magic — ${activeHero.mp} MP</span><button class="sub-back" id="sub-back">Back</button></div>
-      <div class="submenu-list">
-        ${items
-          .map(
-            (sp) => `
-          <button class="sub-btn" data-spell="${sp.id}" ${activeHero.mp < sp.mp ? 'disabled' : ''}>
-            <span>${sp.name}</span><span class="cost">${sp.mp} MP</span>
-          </button>`
-          )
-          .join('')}
-      </div>`;
-    elBattleSubmenu.querySelectorAll('[data-spell]').forEach((b) => {
-      b.addEventListener('click', () => battle.selectAbility(SPELLS[b.dataset.spell]));
-    });
-  } else if (battle.menuStage === 'skill') {
-    const items = activeHero.skills.map((id) => SKILLS[id]);
-    elBattleSubmenu.innerHTML = `
-      <div class="submenu-head"><span>${activeHero.job} Skills</span><button class="sub-back" id="sub-back">Back</button></div>
-      <div class="submenu-list">
-        ${items
-          .map(
-            (sk) => `
-          <button class="sub-btn" data-skill="${sk.id}" ${activeHero.mp < sk.mp ? 'disabled' : ''}>
-            <span>${sk.name}</span><span class="cost">${sk.mp > 0 ? `${sk.mp} MP` : 'FREE'}</span>
-          </button>`
-          )
-          .join('')}
-      </div>`;
-    elBattleSubmenu.querySelectorAll('[data-skill]').forEach((b) => {
-      b.addEventListener('click', () => battle.selectAbility(SKILLS[b.dataset.skill]));
-    });
-  } else if (battle.menuStage === 'item') {
-    const owned = Object.values(ITEMS).filter((it) => (state.inventory[it.id] || 0) > 0);
-    elBattleSubmenu.innerHTML = `
-      <div class="submenu-head"><span>Items</span><button class="sub-back" id="sub-back">Back</button></div>
-      <div class="submenu-list">
-        ${
-          owned.length
-            ? owned
-                .map(
-                  (it) => `
-                <button class="sub-btn" data-item="${it.id}">
-                  <span>${it.name}</span><span class="cost">x${state.inventory[it.id]}</span>
-                </button>`
-                )
-                .join('')
-            : '<div class="muted small">No items left!</div>'
-        }
-      </div>`;
-    elBattleSubmenu.querySelectorAll('[data-item]').forEach((b) => {
-      b.addEventListener('click', () => battle.selectItem(b.dataset.item));
-    });
-  } else if (battle.menuStage === 'target') {
-    elBattleSubmenu.innerHTML = `
-      <div class="submenu-head"><span>Choose Target (${battle.pendingAction.name})</span><button class="sub-back" id="sub-back">Back</button></div>
-      <div class="submenu-list">
-        ${battle.targetList
-          .map(
-            (t, i) => `
-          <button class="sub-btn ${i === battle.targetIndex ? 'selected' : ''}" data-target="${i}">
-            <span>${t.type === 'enemy' ? t.unit.displayName : t.unit.name}</span>
-            <span class="cost">HP ${t.unit.hp}/${t.unit.maxHp}</span>
-          </button>`
-          )
-          .join('')}
-      </div>`;
-    elBattleSubmenu.querySelectorAll('[data-target]').forEach((b) => {
-      b.addEventListener('mouseenter', () => {
-        battle.targetIndex = Number(b.dataset.target);
-      });
-      b.addEventListener('click', () => battle.confirmTarget(Number(b.dataset.target)));
-    });
-  }
-
-  const backBtn = document.getElementById('sub-back');
-  if (backBtn) backBtn.addEventListener('click', () => battle.cancelSubmenu());
 }
 
-// --- Input Bindings ---
+function renderShop() {
+  // 1. Upgrades
+  elShopUpgrades.innerHTML = UPGRADES.map((u) => {
+    const lv = state.upgrades[u.id] || 0;
+    const maxed = lv >= u.maxLevel;
+    const cost = getUpgradeCost(u, lv);
+    const canBuy = !maxed && state.cash >= cost;
+    return `
+      <div class="shop-item ${canBuy ? 'affordable' : ''}" data-upg-card="${u.id}">
+        <div class="shop-head">
+          <span class="shop-title">${u.icon} ${u.name}</span>
+          <span class="shop-lv">Lv ${lv}${maxed ? ' MAX' : ''}</span>
+        </div>
+        <div class="shop-desc">${u.desc}</div>
+        <div class="shop-foot">
+          <span class="shop-effect">${u.effectText(lv)}</span>
+          <button class="buy-btn ${canBuy ? 'can-buy' : ''}" data-buy-upg="${u.id}" ${canBuy ? '' : 'disabled'}>
+            ${maxed ? 'MAXED' : `$${formatShort(cost)}`}
+          </button>
+        </div>
+      </div>`;
+  }).join('');
 
-const KEY_TO_DIR = {
-  ArrowUp: 'up', KeyW: 'up',
-  ArrowDown: 'down', KeyS: 'down',
-  ArrowLeft: 'left', KeyA: 'left',
-  ArrowRight: 'right', KeyD: 'right',
-};
+  // 2. Box Evolutions
+  elShopBoxes.innerHTML = BOX_TIERS.map((box, idx) => {
+    const owned = idx <= state.boxTier;
+    const isNext = idx === state.boxTier + 1;
+    const canBuy = isNext && state.cash >= box.cost;
+    return `
+      <div class="shop-item ${owned ? 'owned-box' : canBuy ? 'affordable' : ''}">
+        <div class="shop-head">
+          <span class="shop-title">${box.badge} ${box.name}</span>
+          <span class="shop-lv">${owned ? 'OWNED' : `Tier ${idx + 1}`}</span>
+        </div>
+        <div class="shop-desc">${box.subtitle}</div>
+        <div class="shop-foot">
+          <span class="shop-effect">${formatMult(box.luckMult)} Luck · ${formatMult(box.cashMult)} Cash</span>
+          <button class="buy-btn ${canBuy ? 'can-buy' : ''}" data-buy-box="${idx}" ${canBuy ? '' : 'disabled'}>
+            ${owned ? (idx === state.boxTier ? 'ACTIVE' : 'UNLOCKED') : isNext ? `$${formatShort(box.cost)}` : 'LOCKED'}
+          </button>
+        </div>
+      </div>`;
+  }).join('');
+
+  // 3. Potions
+  elShopPotions.innerHTML = POTIONS.map((p) => {
+    const canBuy = state.cash >= p.cost && !(p.kind === 'next_pull' && state.nextPullBuff);
+    return `
+      <div class="shop-item ${canBuy ? 'affordable' : ''}">
+        <div class="shop-head">
+          <span class="shop-title">${p.icon} ${p.name}</span>
+          <span class="shop-lv">${p.kind === 'timed' ? `${p.duration}s` : '1 PULL'}</span>
+        </div>
+        <div class="shop-desc">${p.desc}</div>
+        <div class="shop-foot">
+          <span class="shop-effect" style="color:${p.color}">${formatMult(p.luckMult)} Luck</span>
+          <button class="buy-btn ${canBuy ? 'can-buy' : ''}" data-buy-potion="${p.id}" ${canBuy ? '' : 'disabled'}>
+            $${formatShort(p.cost)}
+          </button>
+        </div>
+      </div>`;
+  }).join('');
+
+  bindShopButtons();
+}
+
+function refreshShopAffordability() {
+  renderShop();
+}
+
+function bindShopButtons() {
+  elShopUpgrades.querySelectorAll('[data-buy-upg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.buyUpg;
+      const upg = UPGRADES.find((u) => u.id === id);
+      const lv = state.upgrades[id] || 0;
+      const cost = getUpgradeCost(upg, lv);
+      if (lv >= upg.maxLevel || state.cash < cost) return;
+      state.cash -= cost;
+      state.upgrades[id] = lv + 1;
+      sound.buy();
+      renderTopStats();
+      renderSurgeMeter();
+      renderShop();
+      saveState();
+    });
+  });
+
+  elShopBoxes.querySelectorAll('[data-buy-box]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.buyBox);
+      const box = BOX_TIERS[idx];
+      if (idx !== state.boxTier + 1 || state.cash < box.cost) return;
+      state.cash -= box.cost;
+      state.boxTier = idx;
+      sound.evolve();
+      const center = getBoxCenter();
+      vfx.burst(center.x, center.y, box.accent, 5, `${box.name.toUpperCase()}!`);
+      renderBoxAppearance();
+      renderTopStats();
+      renderShop();
+      saveState();
+    });
+  });
+
+  elShopPotions.querySelectorAll('[data-buy-potion]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = POTIONS.find((x) => x.id === btn.dataset.buyPotion);
+      if (!p || state.cash < p.cost) return;
+      if (p.kind === 'next_pull' && state.nextPullBuff) return;
+      state.cash -= p.cost;
+
+      if (p.kind === 'timed') {
+        const existing = state.timedBuffs.find((b) => b.id === p.id);
+        if (existing) existing.remaining += p.duration;
+        else state.timedBuffs.push({ id: p.id, name: p.name, luckMult: p.luckMult, remaining: p.duration, color: p.color });
+      } else {
+        state.nextPullBuff = { id: p.id, name: p.name, luckMult: p.luckMult, color: p.color };
+      }
+
+      sound.potion();
+      const center = getBoxCenter();
+      vfx.burst(center.x, center.y, p.color, 3, `${formatMult(p.luckMult)} LUCK!`);
+      renderBuffs();
+      renderTopStats();
+      renderShop();
+      saveState();
+    });
+  });
+}
+
+// --- Event Listeners ---
+
+elBox.addEventListener('click', (e) => {
+  const coords = e.clientX && e.clientY ? { x: e.clientX, y: e.clientY } : null;
+  triggerPull(false, coords);
+});
 
 window.addEventListener('keydown', (e) => {
-  if (state.mode === 'title') {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      startNewGame();
-    }
-    return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (cutsceneOpen) closeCutscene();
+    else triggerPull(false);
+  } else if (e.key === 'Escape' && cutsceneOpen) {
+    closeCutscene();
   }
+});
 
-  if (!elDialogue.classList.contains('hidden')) {
-    if (e.key === 'Enter' || e.key === ' ' || e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      advanceDialogue();
-    }
-    return;
-  }
+elCutClose.addEventListener('click', closeCutscene);
+elCutscene.addEventListener('click', (e) => {
+  if (e.target === elCutscene) closeCutscene();
+});
 
-  if (state.modalOpen) {
-    if (e.key === 'Escape' || e.key.toLowerCase() === 'x') {
-      closeModal();
-    }
-    return;
-  }
+// Tab Switching
+document.querySelectorAll('[data-left-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.leftTab;
+    document.querySelectorAll('[data-left-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+    elLeftIndex.classList.toggle('hidden', tab !== 'index');
+    elLeftHistory.classList.toggle('hidden', tab !== 'history');
+  });
+});
 
-  if (state.mode === 'overworld') {
-    const dir = KEY_TO_DIR[e.code];
-    if (dir) {
-      e.preventDefault();
-      overworld.setDirHeld(dir, true);
-      return;
+document.querySelectorAll('[data-shop-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.shopTab;
+    document.querySelectorAll('[data-shop-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+    elShopUpgrades.classList.toggle('hidden', tab !== 'upgrades');
+    elShopBoxes.classList.toggle('hidden', tab !== 'boxes');
+    elShopPotions.classList.toggle('hidden', tab !== 'potions');
+  });
+});
+
+elSoundBtn.addEventListener('click', () => {
+  const muted = sound.toggleMute();
+  elSoundBtn.textContent = muted ? '🔇 Muted' : '🔊 SFX';
+});
+
+elResetBtn.addEventListener('click', () => {
+  if (!confirm('Reset all Luck Box progress, cash, upgrades, and discovered cards?')) return;
+  localStorage.removeItem(SAVE_KEY);
+  state = createFreshState();
+  closeCutscene();
+  elSpotlight.classList.add('empty');
+  elCardTier.textContent = 'READY';
+  elCardTag.classList.add('hidden');
+  elCardIcon.textContent = '✨';
+  elCardName.textContent = 'Press the Box!';
+  elCardOdds.textContent = 'Odds from 1 in 2 to 1 in 10,000,000,000';
+  elCardFlavor.textContent = 'Every pull earns Cash & chases mythic cards.';
+  elCardPayout.textContent = '';
+  renderAll();
+});
+
+// --- Main Animation & Auto-Opener Loop ---
+
+let lastTime = performance.now();
+let buffUiAccum = 0;
+
+function tick(now) {
+  const dt = Math.min(0.1, (now - lastTime) / 1000);
+  lastTime = now;
+
+  // VFX Canvas
+  vfx.updateAndRender(dt);
+
+  // Timed Luck Potions
+  if (state.timedBuffs.length > 0 && !cutsceneOpen) {
+    let expired = false;
+    for (const b of state.timedBuffs) {
+      b.remaining -= dt;
+      if (b.remaining <= 0) expired = true;
     }
-    if (e.key === 'Enter' || e.key === ' ' || e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      overworld.interact();
-    } else if (e.key.toLowerCase() === 'm') {
-      openPartyMenu();
-    }
-  } else if (state.mode === 'battle') {
-    if (e.key === 'Escape' || e.key.toLowerCase() === 'x') {
-      battle.cancelSubmenu();
-    } else if (battle.menuStage === 'target') {
-      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key.toLowerCase() === 'w') {
-        e.preventDefault();
-        battle.targetIndex = (battle.targetIndex - 1 + battle.targetList.length) % battle.targetList.length;
-        audio.cursor();
-        renderBattleUI();
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        battle.targetIndex = (battle.targetIndex + 1) % battle.targetList.length;
-        audio.cursor();
-        renderBattleUI();
-      } else if (e.key === 'Enter' || e.key === ' ' || e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        battle.confirmTarget();
+    if (expired) {
+      state.timedBuffs = state.timedBuffs.filter((b) => b.remaining > 0);
+      renderTopStats();
+      renderBuffs();
+    } else {
+      buffUiAccum += dt;
+      if (buffUiAccum >= 0.4) {
+        buffUiAccum = 0;
+        renderBuffs();
       }
     }
   }
-});
 
-window.addEventListener('keyup', (e) => {
-  const dir = KEY_TO_DIR[e.code];
-  if (dir) overworld.setDirHeld(dir, false);
-});
-
-canvas.addEventListener('click', (e) => {
-  if (state.mode !== 'battle') return;
-  const rect = canvas.getBoundingClientRect();
-  const mx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-  const my = ((e.clientY - rect.top) / rect.height) * canvas.height;
-  battle.handleCanvasClick(mx, my);
-});
-
-elDialogue.addEventListener('click', advanceDialogue);
-
-// Title buttons
-document.getElementById('btn-new-game').addEventListener('click', startNewGame);
-elContinueBtn.addEventListener('click', loadSavedGame);
-document.getElementById('btn-quick-battle').addEventListener('click', () => {
-  audio.confirm();
-  state.party = createParty();
-  state.inventory = createInitialInventory();
-  startBattle('meadow', true);
-});
-
-// Top HUD buttons
-elSoundBtn.addEventListener('click', () => {
-  const muted = audio.toggleMute();
-  elSoundBtn.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
-});
-
-elWaitToggle.addEventListener('click', () => {
-  const wait = battle.toggleWaitMode();
-  elWaitToggle.textContent = wait ? 'ATB: WAIT' : 'ATB: ACTIVE';
-  audio.cursor();
-});
-
-document.getElementById('btn-help').addEventListener('click', () => {
-  audio.cursor();
-  openHelpModal();
-});
-
-// Overworld bar & D-pad controls
-document.getElementById('btn-party-menu').addEventListener('click', () => {
-  audio.confirm();
-  openPartyMenu();
-});
-document.getElementById('btn-interact').addEventListener('click', () => overworld.interact());
-document.getElementById('btn-save').addEventListener('click', saveGame);
-
-document.querySelectorAll('[data-dir]').forEach((btn) => {
-  const dir = btn.dataset.dir;
-  const start = (e) => {
-    e.preventDefault();
-    overworld.setDirHeld(dir, true);
-  };
-  const stop = () => overworld.setDirHeld(dir, false);
-  btn.addEventListener('pointerdown', start);
-  btn.addEventListener('pointerup', stop);
-  btn.addEventListener('pointerleave', stop);
-  btn.addEventListener('pointercancel', stop);
-});
-
-// --- Title Screen Background Animation ---
-
-function renderTitleBackdrop(time) {
-  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  grad.addColorStop(0, '#14100d');
-  grad.addColorStop(0.58, '#241d17');
-  grad.addColorStop(1, '#0e0b09');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // Drifting warm ember & starlight motes
-  for (let i = 0; i < 44; i++) {
-    const x = (i * 83 + time * 0.007 * ((i % 3) + 1)) % canvas.width;
-    const y = (i * 47) % canvas.height;
-    const alpha = 0.22 + 0.45 * Math.abs(Math.sin(time * 0.002 + i));
-    ctx.fillStyle = `rgba(232, 206, 152, ${alpha})`;
-    ctx.fillRect(x, y, 2, 2);
+  // Auto-Opener
+  const autoRate = getAutoRate(state.upgrades.auto);
+  if (autoRate > 0 && !cutsceneOpen) {
+    autoAccum += dt * autoRate;
+    if (autoAccum >= 1) {
+      autoAccum -= 1;
+      triggerPull(true);
+    }
   }
 
-  // Glowing Crystal emblem
-  const cx = canvas.width / 2;
-  const cy = canvas.height / 2 - 48 + Math.sin(time * 0.0025) * 5;
-  const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 96);
-  glow.addColorStop(0, 'rgba(216, 174, 98, 0.35)');
-  glow.addColorStop(0.55, 'rgba(116, 198, 212, 0.16)');
-  glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 96, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#6db8c4';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - 34);
-  ctx.lineTo(cx + 20, cy);
-  ctx.lineTo(cx, cy + 34);
-  ctx.lineTo(cx - 20, cy);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#dceef0';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - 34);
-  ctx.lineTo(cx + 20, cy);
-  ctx.lineTo(cx, cy);
-  ctx.closePath();
-  ctx.fill();
-}
-
-// --- Main Loop ---
-let uiThrottle = 0;
-
-function tick(now) {
-  const dt = Math.min(0.05, (now - state.lastTime) / 1000);
-  state.lastTime = now;
-
-  if (state.mode === 'title') {
-    renderTitleBackdrop(now);
-  } else if (state.mode === 'overworld') {
-    const paused = state.modalOpen || !elDialogue.classList.contains('hidden');
-    overworld.update(dt, paused);
-    overworld.render(ctx, canvas.width, canvas.height, now);
-  } else if (state.mode === 'battle') {
-    battle.update(dt);
-    battle.render(ctx, canvas.width, canvas.height, now);
-    // Smoothly refresh ATB bars at ~15fps without rebuilding command buttons
-    uiThrottle += dt;
-    if (uiThrottle >= 0.065) {
-      uiThrottle = 0;
-      const fills = elBattleParty.querySelectorAll('.atb-fill');
-      state.party.forEach((h, i) => {
-        if (fills[i]) {
-          fills[i].style.width = `${Math.max(0, Math.min(100, h.atb))}%`;
-          fills[i].classList.toggle('ready', h.atb >= 100);
-        }
-      });
-    }
+  // Periodic Auto-Save
+  saveAccum += dt;
+  if (saveAccum >= 5) {
+    saveAccum = 0;
+    saveState();
   }
 
   requestAnimationFrame(tick);
 }
 
-refreshContinueButton();
+function renderAll() {
+  renderBoxAppearance();
+  renderTopStats();
+  renderSurgeMeter();
+  renderBuffs();
+  renderCollection();
+  renderHistory();
+  renderShop();
+}
+
+renderAll();
 requestAnimationFrame(tick);
