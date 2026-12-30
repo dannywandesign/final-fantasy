@@ -27,12 +27,18 @@ export class VFXCanvas {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  burst(x, y, color, fxLevel = 0, cashLabel = '') {
-    const counts = [7, 14, 24, 38, 60, 85, 120, 160, 220];
+  burst(x, y, color, fxLevel = 0, cashLabel = '', isAuto = false) {
+    const counts = isAuto
+      ? [3, 6, 12, 20, 32, 48, 70, 95, 130]
+      : [7, 14, 24, 38, 60, 85, 120, 160, 220];
     const count = counts[Math.min(fxLevel, counts.length - 1)];
     const speedBase = 90 + fxLevel * 45;
 
-    for (let i = 0; i < count; i++) {
+    // Cap active particles so ultra-fast Auto-Opener stays at 60fps
+    const room = Math.max(0, 320 - this.particles.length);
+    const spawnCount = Math.min(count, room);
+
+    for (let i = 0; i < spawnCount; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = speedBase * (0.35 + Math.random() * 0.95);
       this.particles.push({
@@ -50,9 +56,9 @@ export class VFXCanvas {
       });
     }
 
-    // Shockwave ring(s)
-    const ringCount = fxLevel >= 5 ? 3 : fxLevel >= 2 ? 2 : 1;
-    for (let r = 0; r < ringCount; r++) {
+    // Shockwave ring(s) — capped to keep screen clean
+    const ringCount = isAuto ? (fxLevel >= 3 ? 1 : 0) : fxLevel >= 5 ? 3 : fxLevel >= 2 ? 2 : 1;
+    for (let r = 0; r < ringCount && this.rings.length < 10; r++) {
       this.rings.push({
         x,
         y,
@@ -64,21 +70,22 @@ export class VFXCanvas {
       });
     }
 
-    // Screen flash on Epic+
-    if (fxLevel >= 3) {
+    // Screen flash on Epic+ (gentler on auto-pulls so it doesn't strobe)
+    if (fxLevel >= 3 && (!isAuto || fxLevel >= 5)) {
       this.flashColor = color;
-      this.flashAlpha = Math.min(0.55, 0.14 + (fxLevel - 2) * 0.08);
+      const flashMax = isAuto ? 0.22 : 0.55;
+      this.flashAlpha = Math.max(this.flashAlpha, Math.min(flashMax, 0.12 + (fxLevel - 2) * 0.07));
     }
 
-    // Floating cash label
-    if (cashLabel) {
+    // Floating cash label (capped to avoid overlapping text clouds)
+    if (cashLabel && this.floaters.length < 14) {
       this.floaters.push({
         x: x + (Math.random() - 0.5) * 56,
         y: y - 42,
         text: cashLabel,
         color: fxLevel >= 3 ? color : '#ffe082',
         scale: 1 + Math.min(0.65, fxLevel * 0.09),
-        life: 0.95 + fxLevel * 0.08,
+        life: 0.85 + fxLevel * 0.06,
       });
     }
   }

@@ -10,6 +10,9 @@
     <!-- Full-screen particle, shockwave & floating cash overlay -->
     <canvas id="vfx-canvas" aria-hidden="true"></canvas>
 
+    <!-- Non-blocking Lucky Pull Toast Stack (so Auto-Opener never blocks gameplay) -->
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
     <div class="app">
       <!-- Top Stats Header -->
       <header class="topbar">
@@ -41,6 +44,9 @@
         </div>
 
         <div class="top-controls">
+          <button id="btn-auto-toggle" class="icon-btn icon-btn-auto hidden" title="Pause or resume Auto-Opener">
+            🤖 Auto: ON
+          </button>
           <label class="toggle-chip" title="Skip dramatic reveal popups">
             <input id="chk-skip-cutscene" type="checkbox" />
             <span>Fast</span>

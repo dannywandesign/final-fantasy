@@ -9,6 +9,7 @@ class SoundEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.lastAutoSound = 0;
   }
 
   ensure() {
@@ -66,7 +67,12 @@ class SoundEngine {
   }
 
   /** Plays rarity-scaled audio feedback based on fxLevel (0..8). */
-  pull(fxLevel, isSurge = false) {
+  pull(fxLevel, isSurge = false, isAuto = false) {
+    if (isAuto && fxLevel < 3) {
+      const now = performance.now();
+      if (now - this.lastAutoSound < 110) return;
+      this.lastAutoSound = now;
+    }
     if (fxLevel <= 0) {
       // Snappy tactile pop
       this.tone(isSurge ? 440 : 320, 0.055, 'triangle', 0.065, 0, isSurge ? 660 : 480);

@@ -2,8 +2,8 @@
  * LUCK BOX — RNG Card Clicker Engine
  * ----------------------------------
  * Press the center box to pull cards from 1 in 2 up to 1 in 10,000,000,000!
- * Earn cash on every pull, trigger 10th-pull Lucky Surges, drink luck potions,
- * evolve the box itself, and unlock every card in the collection.
+ * Built with in-place DOM updates and non-blocking auto-pull toasts so
+ * high-speed Auto-Opener stays silky smooth and never blocks gameplay.
  */
 
 import { CARDS, RARITY_TIERS, rollCard, formatShort, formatOdds } from './data/cards.js';
@@ -39,6 +39,7 @@ const elShopBoxes = document.getElementById('shop-boxes');
 const elShopPotions = document.getElementById('shop-potions');
 
 const elBuffs = document.getElementById('active-buffs');
+const elToastStack = document.getElementById('toast-stack');
 const elSpotlight = document.getElementById('card-spotlight');
 const elCardTier = document.getElementById('card-tier');
 const elCardTag = document.getElementById('card-tag');
@@ -57,7 +58,6 @@ const elSurgeMultLabel = document.getElementById('surge-mult-label');
 const elSurgePips = document.getElementById('surge-pips');
 
 const elCutscene = document.getElementById('cutscene-overlay');
-const elCutCard = document.getElementById('cutscene-card');
 const elCutBadge = document.getElementById('cutscene-badge');
 const elCutIcon = document.getElementById('cutscene-icon');
 const elCutName = document.getElementById('cutscene-name');
@@ -66,9 +66,16 @@ const elCutFlavor = document.getElementById('cutscene-flavor');
 const elCutCash = document.getElementById('cutscene-cash');
 const elCutClose = document.getElementById('btn-cutscene-close');
 
+const elAutoToggle = document.getElementById('btn-auto-toggle');
 const elSkipCutscene = document.getElementById('chk-skip-cutscene');
 const elSoundBtn = document.getElementById('btn-sound');
 const elResetBtn = document.getElementById('btn-reset');
+
+// Cached DOM node references for zero-thrash in-place updates
+const colRows = new Map();
+const upgRefs = new Map();
+const boxRefs = new Map();
+const potRefs = new Map();
 
 // --- Game State ---
 function createFreshState() {
@@ -78,9 +85,10 @@ function createFreshState() {
     surgeCounter: 0, // 0..9; when 9 -> next pull is 10th SURGE!
     bestOdds: 0,
     boxTier: 0,
+    autoEnabled: true,
     upgrades: { luck: 0, cash: 0, auto: 0, multi: 0, surge: 0 },
     discovered: {}, // cardId -> count
-    history: [], // recent pulls [{ id, odds, cash }]
+    history: [], // recent pulls [{ id, name, icon, odds, tier, cash, surge }]
     timedBuffs: [], // [{ id, name, luckMult, remaining, color }]
     nextPullBuff: null, // { id, name, luckMult, color }
   };
@@ -88,8 +96,16 @@ function createFreshState() {
 
 let state = loadState();
 let cutsceneOpen = false;
+let lastCutsceneClosedAt = 0;
+let lastToastAt = 0;
 let autoAccum = 0;
 let saveAccum = 0;
+let historyDirty = false;
+let historyThrottle = 0;
+let shopDirty = false;
+let shopThrottle = 0;
+let spotlightHoldUntil = 0;
+let spotlightHoldOdds = 0;
 
 function loadState() {
   try {
@@ -100,6 +116,7 @@ function loadState() {
     return {
       ...fresh,
       ...parsed,
+      autoEnabled: parsed.autoEnabled !== undefined ? Boolean(parsed.autoEnabled) : true,
       upgrades: { ...fresh.upgrades, ...(parsed.upgrades || {}) },
       discovered: parsed.discovered || {},
       history: Array.isArray(parsed.history) ? parsed.history.slice(0, 40) : [],
@@ -146,6 +163,242 @@ function getCashMultiplier() {
   return getCashUpgradeMult(state.upgrades.cash) * box.cashMult;
 }
 
+// --- One-Time DOM Builders (In-Place Updates = Zero Dropped Clicks!) ---
+
+function buildCollectionDomOnce() {
+  elLeftIndex.innerHTML = '';
+  colRows.clear();
+
+  for (const card of CARDS) {
+    const tier = RARITY_TIERS[card.tier];
+    const row = document.createElement('div');
+    row.className = 'col-row locked';
+    row.style.setProperty('--row-color', tier.color);
+    row.innerHTML = `
+      <span class="col-icon">❓</span>
+      <div class="col-info">
+        <div class="col-name">???</div>
+        <div class="col-odds">${formatOdds(card.odds)} · ${tier.label}</div>
+      </div>
+      <span class="col-count"></span>`;
+    elLeftIndex.appendChild(row);
+    colRows.set(card.id, {
+      row,
+      icon: row.querySelector('.col-icon'),
+      name: row.querySelector('.col-name'),
+      count: row.querySelector('.col-count'),
+      card,
+    });
+  }
+}
+
+function updateCollectionRow(cardId) {
+  const ref = colRows.get(cardId);
+  if (!ref) return;
+  const count = state.discovered[cardId] || 0;
+  const unlocked = count > 0;
+  ref.row.classList.toggle('unlocked', unlocked);
+  ref.row.classList.toggle('locked', !unlocked);
+  ref.icon.textContent = unlocked ? ref.card.icon : '❓';
+  ref.name.textContent = unlocked ? ref.card.name : '???';
+  ref.count.textContent = unlocked ? `x${formatShort(count)}` : '';
+}
+
+function updateAllCollectionRows() {
+  for (const card of CARDS) {
+    updateCollectionRow(card.id);
+  }
+}
+
+function buildShopDomOnce() {
+  // 1. Upgrades
+  elShopUpgrades.innerHTML = '';
+  upgRefs.clear();
+  for (const u of UPGRADES) {
+    const wrap = document.createElement('div');
+    wrap.className = 'shop-item';
+    wrap.innerHTML = `
+      <div class="shop-head">
+        <span class="shop-title">${u.icon} ${u.name}</span>
+        <span class="shop-lv">Lv 0</span>
+      </div>
+      <div class="shop-desc">${u.desc}</div>
+      <div class="shop-foot">
+        <span class="shop-effect"></span>
+        <button class="buy-btn" type="button"></button>
+      </div>`;
+    const btn = wrap.querySelector('.buy-btn');
+    btn.addEventListener('click', () => buyUpgrade(u.id));
+    elShopUpgrades.appendChild(wrap);
+    upgRefs.set(u.id, {
+      wrap,
+      lv: wrap.querySelector('.shop-lv'),
+      effect: wrap.querySelector('.shop-effect'),
+      btn,
+      upg: u,
+    });
+  }
+
+  // 2. Box Evolutions
+  elShopBoxes.innerHTML = '';
+  boxRefs.clear();
+  BOX_TIERS.forEach((box, idx) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'shop-item';
+    wrap.innerHTML = `
+      <div class="shop-head">
+        <span class="shop-title">${box.badge} ${box.name}</span>
+        <span class="shop-lv">Tier ${idx + 1}</span>
+      </div>
+      <div class="shop-desc">${box.subtitle}</div>
+      <div class="shop-foot">
+        <span class="shop-effect">${formatMult(box.luckMult)} Luck · ${formatMult(box.cashMult)} Cash</span>
+        <button class="buy-btn" type="button"></button>
+      </div>`;
+    const btn = wrap.querySelector('.buy-btn');
+    btn.addEventListener('click', () => buyBoxTier(idx));
+    elShopBoxes.appendChild(wrap);
+    boxRefs.set(idx, {
+      wrap,
+      lv: wrap.querySelector('.shop-lv'),
+      btn,
+      box,
+    });
+  });
+
+  // 3. Potions
+  elShopPotions.innerHTML = '';
+  potRefs.clear();
+  for (const p of POTIONS) {
+    const wrap = document.createElement('div');
+    wrap.className = 'shop-item';
+    wrap.innerHTML = `
+      <div class="shop-head">
+        <span class="shop-title">${p.icon} ${p.name}</span>
+        <span class="shop-lv">${p.kind === 'timed' ? `${p.duration}s` : '1 PULL'}</span>
+      </div>
+      <div class="shop-desc">${p.desc}</div>
+      <div class="shop-foot">
+        <span class="shop-effect" style="color:${p.color}">${formatMult(p.luckMult)} Luck</span>
+        <button class="buy-btn" type="button">$${formatShort(p.cost)}</button>
+      </div>`;
+    const btn = wrap.querySelector('.buy-btn');
+    btn.addEventListener('click', () => buyPotion(p.id));
+    elShopPotions.appendChild(wrap);
+    potRefs.set(p.id, { wrap, btn, potion: p });
+  }
+}
+
+function updateShopInPlace() {
+  for (const [, ref] of upgRefs) {
+    const lv = state.upgrades[ref.upg.id] || 0;
+    const maxed = lv >= ref.upg.maxLevel;
+    const cost = getUpgradeCost(ref.upg, lv);
+    const canBuy = !maxed && state.cash >= cost;
+
+    ref.wrap.classList.toggle('affordable', canBuy);
+    ref.lv.textContent = `Lv ${lv}${maxed ? ' MAX' : ''}`;
+    ref.effect.textContent = ref.upg.effectText(lv);
+    ref.btn.textContent = maxed ? 'MAXED' : `$${formatShort(cost)}`;
+    ref.btn.classList.toggle('can-buy', canBuy);
+    ref.btn.disabled = !canBuy;
+  }
+
+  for (const [idx, ref] of boxRefs) {
+    const owned = idx <= state.boxTier;
+    const isNext = idx === state.boxTier + 1;
+    const canBuy = isNext && state.cash >= ref.box.cost;
+
+    ref.wrap.classList.toggle('owned-box', owned);
+    ref.wrap.classList.toggle('affordable', !owned && canBuy);
+    ref.lv.textContent = owned ? 'OWNED' : `Tier ${idx + 1}`;
+    ref.btn.textContent = owned
+      ? idx === state.boxTier
+        ? 'ACTIVE'
+        : 'UNLOCKED'
+      : isNext
+        ? `$${formatShort(ref.box.cost)}`
+        : 'LOCKED';
+    ref.btn.classList.toggle('can-buy', canBuy);
+    ref.btn.disabled = !canBuy;
+  }
+
+  for (const [, ref] of potRefs) {
+    const blockedByNext = ref.potion.kind === 'next_pull' && Boolean(state.nextPullBuff);
+    const canBuy = state.cash >= ref.potion.cost && !blockedByNext;
+    ref.wrap.classList.toggle('affordable', canBuy);
+    ref.btn.classList.toggle('can-buy', canBuy);
+    ref.btn.disabled = !canBuy;
+    ref.btn.textContent = blockedByNext ? 'ARMED' : `$${formatShort(ref.potion.cost)}`;
+  }
+}
+
+// --- Shop Purchase Actions ---
+
+function buyUpgrade(id) {
+  const upg = UPGRADES.find((u) => u.id === id);
+  const lv = state.upgrades[id] || 0;
+  const cost = getUpgradeCost(upg, lv);
+  if (!upg || lv >= upg.maxLevel || state.cash < cost) return;
+
+  state.cash -= cost;
+  state.upgrades[id] = lv + 1;
+  if (id === 'auto' && lv === 0) state.autoEnabled = true;
+
+  sound.buy();
+  renderTopStats();
+  renderAutoToggle();
+  renderSurgeMeter();
+  updateShopInPlace();
+  saveState();
+}
+
+function buyBoxTier(idx) {
+  const box = BOX_TIERS[idx];
+  if (!box || idx !== state.boxTier + 1 || state.cash < box.cost) return;
+
+  state.cash -= box.cost;
+  state.boxTier = idx;
+  sound.evolve();
+  const center = getBoxCenter();
+  vfx.burst(center.x, center.y, box.accent, 5, `${box.name.toUpperCase()}!`);
+  renderBoxAppearance();
+  renderTopStats();
+  updateShopInPlace();
+  saveState();
+}
+
+function buyPotion(id) {
+  const p = POTIONS.find((x) => x.id === id);
+  if (!p || state.cash < p.cost) return;
+  if (p.kind === 'next_pull' && state.nextPullBuff) return;
+
+  state.cash -= p.cost;
+  if (p.kind === 'timed') {
+    const existing = state.timedBuffs.find((b) => b.id === p.id);
+    if (existing) existing.remaining += p.duration;
+    else {
+      state.timedBuffs.push({
+        id: p.id,
+        name: p.name,
+        luckMult: p.luckMult,
+        remaining: p.duration,
+        color: p.color,
+      });
+    }
+  } else {
+    state.nextPullBuff = { id: p.id, name: p.name, luckMult: p.luckMult, color: p.color };
+  }
+
+  sound.potion();
+  const center = getBoxCenter();
+  vfx.burst(center.x, center.y, p.color, 3, `${formatMult(p.luckMult)} LUCK!`);
+  renderBuffs();
+  renderTopStats();
+  updateShopInPlace();
+  saveState();
+}
+
 // --- Core Pull Logic ---
 
 function getBoxCenter() {
@@ -169,10 +422,8 @@ function triggerPull(isAuto = false, clickCoords = null) {
     state.nextPullBuff = null;
   }
 
-  // Advance surge meter
   state.surgeCounter = isSurge ? 0 : state.surgeCounter + 1;
 
-  // Multi-pull: roll N cards per click, pay out all, spotlight the rarest!
   const pullCount = isAuto ? 1 : 1 + state.upgrades.multi;
   const cashMult = getCashMultiplier();
 
@@ -180,6 +431,7 @@ function triggerPull(isAuto = false, clickCoords = null) {
   let totalCash = 0;
   let hadNewDiscovery = false;
   let hadNewBest = false;
+  const touchedCards = new Set();
 
   for (let i = 0; i < pullCount; i++) {
     const card = rollCard(effectiveLuck);
@@ -189,6 +441,7 @@ function triggerPull(isAuto = false, clickCoords = null) {
 
     const prevCount = state.discovered[card.id] || 0;
     state.discovered[card.id] = prevCount + 1;
+    touchedCards.add(card.id);
     const isNew = prevCount === 0;
 
     if (!bestCard || card.odds > bestCard.odds) {
@@ -216,44 +469,116 @@ function triggerPull(isAuto = false, clickCoords = null) {
   });
   if (state.history.length > 40) state.history.pop();
 
-  // Tactile box bounce
-  elBox.classList.remove('pressed');
-  void elBox.offsetWidth;
+  // Tactile box bounce on manual clicks
   if (!isAuto) {
+    elBox.classList.remove('pressed');
+    void elBox.offsetWidth;
     elBox.classList.add('pressed');
     setTimeout(() => elBox.classList.remove('pressed'), 90);
   }
 
-  // Visual & Audio Juice!
+  // Visual & Audio Juice (throttled cleanly for high-speed auto-pulls)
   const tierInfo = RARITY_TIERS[bestCard.tier];
   const origin = clickCoords || getBoxCenter();
-  sound.pull(tierInfo.fxLevel, isSurge);
+  sound.pull(tierInfo.fxLevel, isSurge, isAuto);
   vfx.burst(
     origin.x,
     origin.y,
     tierInfo.color,
     tierInfo.fxLevel,
-    `+$${formatShort(totalCash)}${pullCount > 1 ? ` (${pullCount}x)` : ''}`
+    `+$${formatShort(totalCash)}${pullCount > 1 ? ` (${pullCount}x)` : ''}`,
+    isAuto
   );
 
-  // Update Spotlight Card
-  renderCardSpotlight(bestCard, tierInfo, totalCash, pullCount, hadNewBest, hadNewDiscovery, isSurge);
+  // Update Spotlight Card — hold rare auto-pulls briefly so they aren't overwritten in 50ms!
+  const now = performance.now();
+  const canUpdateSpotlight =
+    !isAuto ||
+    now >= spotlightHoldUntil ||
+    bestCard.odds >= spotlightHoldOdds;
 
-  // Dramatic Cutscene for thrilling rare pulls!
-  const shouldCutscene =
-    !elSkipCutscene.checked &&
-    (tierInfo.fxLevel >= 5 || (hadNewDiscovery && tierInfo.fxLevel >= 2) || (hadNewBest && tierInfo.fxLevel >= 3));
-
-  if (shouldCutscene) {
-    openCutscene(bestCard, tierInfo, totalCash, hadNewBest ? 'NEW BEST PULL!' : `${tierInfo.label} DISCOVERY!`);
+  if (canUpdateSpotlight) {
+    renderCardSpotlight(bestCard, tierInfo, totalCash, pullCount, hadNewBest, hadNewDiscovery, isSurge);
+    if (isAuto && tierInfo.fxLevel >= 2) {
+      spotlightHoldUntil = now + (tierInfo.fxLevel >= 4 ? 1800 : 1100);
+      spotlightHoldOdds = bestCard.odds;
+    } else if (!isAuto) {
+      spotlightHoldUntil = 0;
+      spotlightHoldOdds = 0;
+    }
   }
 
+  // Cutscene & Toast Rules — Auto-Opener NEVER locks you out of playing!
+  if (!elSkipCutscene.checked) {
+    const cooldownOk = now - lastCutsceneClosedAt > 3500;
+    if (isAuto) {
+      // Only pause with a full-screen cutscene on a ONCE-EVER Cosmic / 1-in-10B discovery
+      if (hadNewDiscovery && tierInfo.fxLevel >= 7) {
+        openCutscene(bestCard, tierInfo, totalCash, `${tierInfo.label} DISCOVERY!`);
+      } else if (hadNewDiscovery && tierInfo.fxLevel >= 2) {
+        showLuckyToast(bestCard, tierInfo, totalCash, hadNewBest ? 'NEW BEST PULL!' : 'NEW DISCOVERY!');
+      } else if (hadNewBest && tierInfo.fxLevel >= 3) {
+        showLuckyToast(bestCard, tierInfo, totalCash, 'NEW BEST PULL!');
+      } else if (tierInfo.fxLevel >= 4 && now - lastToastAt > 900) {
+        showLuckyToast(bestCard, tierInfo, totalCash, `${tierInfo.label} PULL!`);
+      }
+    } else {
+      // Manual pulls get full-screen cutscenes on rare discoveries / big mythic hits (with cooldown)
+      const manualCutscene =
+        (hadNewDiscovery && tierInfo.fxLevel >= 2) ||
+        (hadNewBest && tierInfo.fxLevel >= 3) ||
+        (tierInfo.fxLevel >= 5 && cooldownOk);
+      if (manualCutscene) {
+        openCutscene(
+          bestCard,
+          tierInfo,
+          totalCash,
+          hadNewBest ? 'NEW BEST PULL!' : hadNewDiscovery ? `${tierInfo.label} DISCOVERY!` : `${tierInfo.label} PULL!`
+        );
+      }
+    }
+  }
+
+  // In-place updates (zero innerHTML replacement on Shop or Collection!)
   renderTopStats();
   renderSurgeMeter();
-  renderBuffs();
-  renderCollection();
-  renderHistory();
-  refreshShopAffordability();
+  if (oneShot) renderBuffs();
+  for (const id of touchedCards) {
+    updateCollectionRow(id);
+  }
+
+  if (isAuto) {
+    historyDirty = true;
+    shopDirty = true;
+  } else {
+    renderHistory();
+    updateShopInPlace();
+  }
+}
+
+function showLuckyToast(card, tier, totalCash, badge) {
+  lastToastAt = performance.now();
+  const toast = document.createElement('div');
+  toast.className = 'lucky-toast';
+  toast.style.setProperty('--toast-color', tier.color);
+  toast.style.setProperty('--toast-glow', tier.glow);
+  toast.innerHTML = `
+    <span class="toast-icon">${card.icon}</span>
+    <div class="toast-body">
+      <div class="toast-head">${badge} · ${formatOdds(card.odds)}</div>
+      <div class="toast-name">${card.name}</div>
+    </div>
+    <span class="toast-cash">+$${formatShort(totalCash)}</span>`;
+
+  elToastStack.prepend(toast);
+  while (elToastStack.children.length > 3) {
+    elToastStack.lastElementChild.remove();
+  }
+
+  setTimeout(() => {
+    toast.classList.add('fade-out');
+    setTimeout(() => toast.remove(), 260);
+  }, 2400);
 }
 
 function renderCardSpotlight(card, tier, totalCash, pullCount, isBest, isNew, isSurge) {
@@ -295,14 +620,15 @@ function openCutscene(card, tier, totalCash, headline) {
   elCutCash.textContent = `+$${formatShort(totalCash)}`;
   elCutscene.classList.remove('hidden');
 
-  // Extra celebratory fireworks around the cutscene card
   const cx = window.innerWidth / 2;
   const cy = window.innerHeight / 2;
   vfx.burst(cx, cy, tier.color, Math.min(8, tier.fxLevel + 2));
 }
 
 function closeCutscene() {
+  if (!cutsceneOpen) return;
   cutsceneOpen = false;
+  lastCutsceneClosedAt = performance.now();
   elCutscene.classList.add('hidden');
 }
 
@@ -314,6 +640,13 @@ function renderTopStats() {
   elBest.textContent = state.bestOdds > 0 ? `1 in ${formatShort(state.bestOdds)}` : '—';
   elPulls.textContent = formatShort(state.totalPulls);
   elColCount.textContent = `${Object.keys(state.discovered).length}/${CARDS.length}`;
+}
+
+function renderAutoToggle() {
+  const hasAuto = (state.upgrades.auto || 0) > 0;
+  elAutoToggle.classList.toggle('hidden', !hasAuto);
+  elAutoToggle.classList.toggle('paused', !state.autoEnabled);
+  elAutoToggle.textContent = state.autoEnabled ? '🤖 Auto: ON' : '⏸ Auto: OFF';
 }
 
 function renderBoxAppearance() {
@@ -366,24 +699,8 @@ function renderBuffs() {
   elBuffs.innerHTML = pills.join('');
 }
 
-function renderCollection() {
-  elLeftIndex.innerHTML = CARDS.map((card) => {
-    const count = state.discovered[card.id] || 0;
-    const tier = RARITY_TIERS[card.tier];
-    const unlocked = count > 0;
-    return `
-      <div class="col-row ${unlocked ? 'unlocked' : 'locked'}" style="--row-color:${tier.color}">
-        <span class="col-icon">${unlocked ? card.icon : '❓'}</span>
-        <div class="col-info">
-          <div class="col-name">${unlocked ? card.name : '???'}</div>
-          <div class="col-odds">${formatOdds(card.odds)} · ${tier.label}</div>
-        </div>
-        <span class="col-count">${unlocked ? `x${formatShort(count)}` : ''}</span>
-      </div>`;
-  }).join('');
-}
-
 function renderHistory() {
+  if (elLeftHistory.classList.contains('hidden')) return;
   if (!state.history.length) {
     elLeftHistory.innerHTML = '<div class="shop-desc" style="padding:10px;text-align:center;">No pulls yet — click the box!</div>';
     return;
@@ -401,137 +718,6 @@ function renderHistory() {
         </div>`;
     })
     .join('');
-}
-
-function renderShop() {
-  // 1. Upgrades
-  elShopUpgrades.innerHTML = UPGRADES.map((u) => {
-    const lv = state.upgrades[u.id] || 0;
-    const maxed = lv >= u.maxLevel;
-    const cost = getUpgradeCost(u, lv);
-    const canBuy = !maxed && state.cash >= cost;
-    return `
-      <div class="shop-item ${canBuy ? 'affordable' : ''}" data-upg-card="${u.id}">
-        <div class="shop-head">
-          <span class="shop-title">${u.icon} ${u.name}</span>
-          <span class="shop-lv">Lv ${lv}${maxed ? ' MAX' : ''}</span>
-        </div>
-        <div class="shop-desc">${u.desc}</div>
-        <div class="shop-foot">
-          <span class="shop-effect">${u.effectText(lv)}</span>
-          <button class="buy-btn ${canBuy ? 'can-buy' : ''}" data-buy-upg="${u.id}" ${canBuy ? '' : 'disabled'}>
-            ${maxed ? 'MAXED' : `$${formatShort(cost)}`}
-          </button>
-        </div>
-      </div>`;
-  }).join('');
-
-  // 2. Box Evolutions
-  elShopBoxes.innerHTML = BOX_TIERS.map((box, idx) => {
-    const owned = idx <= state.boxTier;
-    const isNext = idx === state.boxTier + 1;
-    const canBuy = isNext && state.cash >= box.cost;
-    return `
-      <div class="shop-item ${owned ? 'owned-box' : canBuy ? 'affordable' : ''}">
-        <div class="shop-head">
-          <span class="shop-title">${box.badge} ${box.name}</span>
-          <span class="shop-lv">${owned ? 'OWNED' : `Tier ${idx + 1}`}</span>
-        </div>
-        <div class="shop-desc">${box.subtitle}</div>
-        <div class="shop-foot">
-          <span class="shop-effect">${formatMult(box.luckMult)} Luck · ${formatMult(box.cashMult)} Cash</span>
-          <button class="buy-btn ${canBuy ? 'can-buy' : ''}" data-buy-box="${idx}" ${canBuy ? '' : 'disabled'}>
-            ${owned ? (idx === state.boxTier ? 'ACTIVE' : 'UNLOCKED') : isNext ? `$${formatShort(box.cost)}` : 'LOCKED'}
-          </button>
-        </div>
-      </div>`;
-  }).join('');
-
-  // 3. Potions
-  elShopPotions.innerHTML = POTIONS.map((p) => {
-    const canBuy = state.cash >= p.cost && !(p.kind === 'next_pull' && state.nextPullBuff);
-    return `
-      <div class="shop-item ${canBuy ? 'affordable' : ''}">
-        <div class="shop-head">
-          <span class="shop-title">${p.icon} ${p.name}</span>
-          <span class="shop-lv">${p.kind === 'timed' ? `${p.duration}s` : '1 PULL'}</span>
-        </div>
-        <div class="shop-desc">${p.desc}</div>
-        <div class="shop-foot">
-          <span class="shop-effect" style="color:${p.color}">${formatMult(p.luckMult)} Luck</span>
-          <button class="buy-btn ${canBuy ? 'can-buy' : ''}" data-buy-potion="${p.id}" ${canBuy ? '' : 'disabled'}>
-            $${formatShort(p.cost)}
-          </button>
-        </div>
-      </div>`;
-  }).join('');
-
-  bindShopButtons();
-}
-
-function refreshShopAffordability() {
-  renderShop();
-}
-
-function bindShopButtons() {
-  elShopUpgrades.querySelectorAll('[data-buy-upg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.buyUpg;
-      const upg = UPGRADES.find((u) => u.id === id);
-      const lv = state.upgrades[id] || 0;
-      const cost = getUpgradeCost(upg, lv);
-      if (lv >= upg.maxLevel || state.cash < cost) return;
-      state.cash -= cost;
-      state.upgrades[id] = lv + 1;
-      sound.buy();
-      renderTopStats();
-      renderSurgeMeter();
-      renderShop();
-      saveState();
-    });
-  });
-
-  elShopBoxes.querySelectorAll('[data-buy-box]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.buyBox);
-      const box = BOX_TIERS[idx];
-      if (idx !== state.boxTier + 1 || state.cash < box.cost) return;
-      state.cash -= box.cost;
-      state.boxTier = idx;
-      sound.evolve();
-      const center = getBoxCenter();
-      vfx.burst(center.x, center.y, box.accent, 5, `${box.name.toUpperCase()}!`);
-      renderBoxAppearance();
-      renderTopStats();
-      renderShop();
-      saveState();
-    });
-  });
-
-  elShopPotions.querySelectorAll('[data-buy-potion]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = POTIONS.find((x) => x.id === btn.dataset.buyPotion);
-      if (!p || state.cash < p.cost) return;
-      if (p.kind === 'next_pull' && state.nextPullBuff) return;
-      state.cash -= p.cost;
-
-      if (p.kind === 'timed') {
-        const existing = state.timedBuffs.find((b) => b.id === p.id);
-        if (existing) existing.remaining += p.duration;
-        else state.timedBuffs.push({ id: p.id, name: p.name, luckMult: p.luckMult, remaining: p.duration, color: p.color });
-      } else {
-        state.nextPullBuff = { id: p.id, name: p.name, luckMult: p.luckMult, color: p.color };
-      }
-
-      sound.potion();
-      const center = getBoxCenter();
-      vfx.burst(center.x, center.y, p.color, 3, `${formatMult(p.luckMult)} LUCK!`);
-      renderBuffs();
-      renderTopStats();
-      renderShop();
-      saveState();
-    });
-  });
 }
 
 // --- Event Listeners ---
@@ -556,6 +742,13 @@ elCutscene.addEventListener('click', (e) => {
   if (e.target === elCutscene) closeCutscene();
 });
 
+elAutoToggle.addEventListener('click', () => {
+  state.autoEnabled = !state.autoEnabled;
+  autoAccum = 0;
+  renderAutoToggle();
+  saveState();
+});
+
 // Tab Switching
 document.querySelectorAll('[data-left-tab]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -563,6 +756,7 @@ document.querySelectorAll('[data-left-tab]').forEach((btn) => {
     document.querySelectorAll('[data-left-tab]').forEach((b) => b.classList.toggle('active', b === btn));
     elLeftIndex.classList.toggle('hidden', tab !== 'index');
     elLeftHistory.classList.toggle('hidden', tab !== 'history');
+    if (tab === 'history') renderHistory();
   });
 });
 
@@ -585,6 +779,10 @@ elResetBtn.addEventListener('click', () => {
   if (!confirm('Reset all Luck Box progress, cash, upgrades, and discovered cards?')) return;
   localStorage.removeItem(SAVE_KEY);
   state = createFreshState();
+  autoAccum = 0;
+  spotlightHoldUntil = 0;
+  spotlightHoldOdds = 0;
+  elToastStack.innerHTML = '';
   closeCutscene();
   elSpotlight.classList.add('empty');
   elCardTier.textContent = 'READY';
@@ -629,13 +827,31 @@ function tick(now) {
     }
   }
 
-  // Auto-Opener
-  const autoRate = getAutoRate(state.upgrades.auto);
+  // Auto-Opener (respects pause toggle & caps per-frame burst)
+  const autoRate = state.autoEnabled ? getAutoRate(state.upgrades.auto) : 0;
   if (autoRate > 0 && !cutsceneOpen) {
-    autoAccum += dt * autoRate;
+    autoAccum = Math.min(1.5, autoAccum + dt * autoRate);
     if (autoAccum >= 1) {
       autoAccum -= 1;
       triggerPull(true);
+    }
+  }
+
+  // Throttled in-place Shop & History updates during rapid Auto-Opener
+  if (shopDirty) {
+    shopThrottle += dt;
+    if (shopThrottle >= 0.12) {
+      shopThrottle = 0;
+      shopDirty = false;
+      updateShopInPlace();
+    }
+  }
+  if (historyDirty) {
+    historyThrottle += dt;
+    if (historyThrottle >= 0.2) {
+      historyThrottle = 0;
+      historyDirty = false;
+      renderHistory();
     }
   }
 
@@ -652,12 +868,15 @@ function tick(now) {
 function renderAll() {
   renderBoxAppearance();
   renderTopStats();
+  renderAutoToggle();
   renderSurgeMeter();
   renderBuffs();
-  renderCollection();
+  updateAllCollectionRows();
   renderHistory();
-  renderShop();
+  updateShopInPlace();
 }
 
+buildCollectionDomOnce();
+buildShopDomOnce();
 renderAll();
 requestAnimationFrame(tick);

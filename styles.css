@@ -173,6 +173,90 @@ body {
   color: var(--danger);
 }
 
+.icon-btn-auto {
+  border-color: rgba(76, 227, 138, 0.45);
+  color: var(--green);
+}
+
+.icon-btn-auto.paused {
+  border-color: rgba(255, 202, 75, 0.4);
+  color: var(--gold);
+  opacity: 0.85;
+}
+
+/* Non-blocking Lucky Pull Toast Stack */
+.toast-stack {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  width: min(380px, calc(100vw - 24px));
+}
+
+.lucky-toast {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: rgba(15, 19, 34, 0.94);
+  border: 1.5px solid var(--toast-color, var(--gold));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55), 0 0 22px var(--toast-glow, rgba(255, 202, 75, 0.35));
+  backdrop-filter: blur(8px);
+  animation: toastIn 0.24s cubic-bezier(0.2, 1.3, 0.4, 1);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.lucky-toast.fade-out {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.96);
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(-12px) scale(0.92); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.toast-icon {
+  font-size: 24px;
+  line-height: 1;
+}
+
+.toast-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-head {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: var(--toast-color, var(--gold));
+}
+
+.toast-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast-cash {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--green);
+}
+
 /* Main 3-Column Arena */
 .arena {
   flex: 1;
