@@ -210,8 +210,72 @@ function updateAllCollectionRows() {
   }
 }
 
+const state_hold = { timer: null, interval: null, activeBtn: null };
+
+function stopHoldBuy() {
+  if (state_hold.timer) {
+    clearTimeout(state_hold.timer);
+    state_hold.timer = null;
+  }
+  if (state_hold.interval) {
+    clearTimeout(state_hold.interval);
+    state_hold.interval = null;
+  }
+  if (state_hold.activeBtn) {
+    state_hold.activeBtn.classList.remove('holding');
+    state_hold.activeBtn = null;
+  }
+}
+
+/**
+ * Enables smooth hold-to-buy on upgrade buttons:
+ * buys immediately on pointerdown, then repeats faster while held.
+ */
+function attachHoldToBuy(btn, actionFn) {
+  let handledByPointer = false;
+
+  const scheduleNext = (delay) => {
+    state_hold.interval = setTimeout(() => {
+      if (btn.disabled || !actionFn()) {
+        stopHoldBuy();
+        return;
+      }
+      scheduleNext(Math.max(40, Math.round(delay * 0.82)));
+    }, delay);
+  };
+
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || btn.disabled) return;
+    e.preventDefault();
+    handledByPointer = true;
+    stopHoldBuy();
+    if (!actionFn()) return;
+    btn.classList.add('holding');
+    state_hold.activeBtn = btn;
+    state_hold.timer = setTimeout(() => scheduleNext(125), 260);
+  });
+
+  // Preserve keyboard activation (Enter/Space) without double-firing on pointer clicks
+  btn.addEventListener('click', (e) => {
+    if (handledByPointer) {
+      handledByPointer = false;
+      return;
+    }
+    if (e.detail === 0 && !btn.disabled) {
+      actionFn();
+    }
+  });
+
+  btn.addEventListener('pointerup', stopHoldBuy);
+  btn.addEventListener('pointerleave', stopHoldBuy);
+  btn.addEventListener('pointercancel', stopHoldBuy);
+}
+
+window.addEventListener('pointerup', stopHoldBuy);
+window.addEventListener('blur', stopHoldBuy);
+
 function buildShopDomOnce() {
-  // 1. Upgrades
+  // 1. Upgrades (supports hold-to-buy!)
   elShopUpgrades.innerHTML = '';
   upgRefs.clear();
   for (const u of UPGRADES) {
@@ -225,10 +289,10 @@ function buildShopDomOnce() {
       <div class="shop-desc">${u.desc}</div>
       <div class="shop-foot">
         <span class="shop-effect"></span>
-        <button class="buy-btn" type="button"></button>
+        <button class="buy-btn" type="button" title="Click or hold to buy faster"></button>
       </div>`;
     const btn = wrap.querySelector('.buy-btn');
-    btn.addEventListener('click', () => buyUpgrade(u.id));
+    attachHoldToBuy(btn, () => buyUpgrade(u.id));
     elShopUpgrades.appendChild(wrap);
     upgRefs.set(u.id, {
       wrap,
@@ -339,7 +403,7 @@ function buyUpgrade(id) {
   const upg = UPGRADES.find((u) => u.id === id);
   const lv = state.upgrades[id] || 0;
   const cost = getUpgradeCost(upg, lv);
-  if (!upg || lv >= upg.maxLevel || state.cash < cost) return;
+  if (!upg || lv >= upg.maxLevel || state.cash < cost) return false;
 
   state.cash -= cost;
   state.upgrades[id] = lv + 1;
@@ -351,6 +415,7 @@ function buyUpgrade(id) {
   renderSurgeMeter();
   updateShopInPlace();
   saveState();
+  return true;
 }
 
 function buyBoxTier(idx) {
@@ -428,8 +493,8 @@ function triggerPull(isAuto = false, clickCoords = null) {
   const cashMult = getCashMultiplier();
 
   let bestCard = null;
+  let rarestNewCard = null;
   let totalCash = 0;
-  let hadNewDiscovery = false;
   let hadNewBest = false;
   const touchedCards = new Set();
 
@@ -446,24 +511,27 @@ function triggerPull(isAuto = false, clickCoords = null) {
 
     if (!bestCard || card.odds > bestCard.odds) {
       bestCard = card;
-      hadNewDiscovery = isNew;
-    } else if (card.id === bestCard.id && isNew) {
-      hadNewDiscovery = true;
     }
-
+    if (isNew && (!rarestNewCard || card.odds > rarestNewCard.odds)) {
+      rarestNewCard = card;
+    }
     if (card.odds > state.bestOdds) {
       state.bestOdds = card.odds;
       hadNewBest = true;
     }
   }
 
+  // Always spotlight a newly discovered card if one appeared in this pull!
+  const displayCard = rarestNewCard || bestCard;
+  const hadNewDiscovery = Boolean(rarestNewCard);
+
   state.cash += totalCash;
   state.history.unshift({
-    id: bestCard.id,
-    name: bestCard.name,
-    icon: bestCard.icon,
-    odds: bestCard.odds,
-    tier: bestCard.tier,
+    id: displayCard.id,
+    name: displayCard.name,
+    icon: displayCard.icon,
+    odds: displayCard.odds,
+    tier: displayCard.tier,
     cash: totalCash,
     surge: isSurge,
   });
@@ -477,66 +545,47 @@ function triggerPull(isAuto = false, clickCoords = null) {
     setTimeout(() => elBox.classList.remove('pressed'), 90);
   }
 
-  // Visual & Audio Juice (throttled cleanly for high-speed auto-pulls)
-  const tierInfo = RARITY_TIERS[bestCard.tier];
+  // Animations & SFX ONLY play on NEW discoveries; duplicates just show up cleanly!
+  const tierInfo = RARITY_TIERS[displayCard.tier];
   const origin = clickCoords || getBoxCenter();
-  sound.pull(tierInfo.fxLevel, isSurge, isAuto);
-  vfx.burst(
-    origin.x,
-    origin.y,
-    tierInfo.color,
-    tierInfo.fxLevel,
-    `+$${formatShort(totalCash)}${pullCount > 1 ? ` (${pullCount}x)` : ''}`,
-    isAuto
-  );
+  const cashPopup = `+$${formatShort(totalCash)}${pullCount > 1 ? ` (${pullCount}x)` : ''}`;
 
-  // Update Spotlight Card — hold rare auto-pulls briefly so they aren't overwritten in 50ms!
+  if (hadNewDiscovery) {
+    sound.pull(Math.max(1, tierInfo.fxLevel), isSurge, false);
+    vfx.burst(origin.x, origin.y, tierInfo.color, Math.max(2, tierInfo.fxLevel), cashPopup, false);
+  } else {
+    // Duplicate: clean subtle click & cash popup, no discovery animation!
+    sound.pull(0, isSurge, isAuto);
+    vfx.spawnCashOnly(origin.x, origin.y, cashPopup);
+  }
+
+  // Update Spotlight Card — play animation ONLY on new discoveries
   const now = performance.now();
   const canUpdateSpotlight =
+    hadNewDiscovery ||
     !isAuto ||
     now >= spotlightHoldUntil ||
-    bestCard.odds >= spotlightHoldOdds;
+    displayCard.odds >= spotlightHoldOdds;
 
   if (canUpdateSpotlight) {
-    renderCardSpotlight(bestCard, tierInfo, totalCash, pullCount, hadNewBest, hadNewDiscovery, isSurge);
-    if (isAuto && tierInfo.fxLevel >= 2) {
-      spotlightHoldUntil = now + (tierInfo.fxLevel >= 4 ? 1800 : 1100);
-      spotlightHoldOdds = bestCard.odds;
+    renderCardSpotlight(displayCard, tierInfo, totalCash, pullCount, hadNewBest, hadNewDiscovery, isSurge);
+    if (hadNewDiscovery) {
+      spotlightHoldUntil = now + 1500;
+      spotlightHoldOdds = displayCard.odds;
     } else if (!isAuto) {
       spotlightHoldUntil = 0;
       spotlightHoldOdds = 0;
     }
   }
 
-  // Cutscene & Toast Rules — Auto-Opener NEVER locks you out of playing!
-  if (!elSkipCutscene.checked) {
-    const cooldownOk = now - lastCutsceneClosedAt > 3500;
-    if (isAuto) {
-      // Only pause with a full-screen cutscene on a ONCE-EVER Cosmic / 1-in-10B discovery
-      if (hadNewDiscovery && tierInfo.fxLevel >= 7) {
-        openCutscene(bestCard, tierInfo, totalCash, `${tierInfo.label} DISCOVERY!`);
-      } else if (hadNewDiscovery && tierInfo.fxLevel >= 2) {
-        showLuckyToast(bestCard, tierInfo, totalCash, hadNewBest ? 'NEW BEST PULL!' : 'NEW DISCOVERY!');
-      } else if (hadNewBest && tierInfo.fxLevel >= 3) {
-        showLuckyToast(bestCard, tierInfo, totalCash, 'NEW BEST PULL!');
-      } else if (tierInfo.fxLevel >= 4 && now - lastToastAt > 900) {
-        showLuckyToast(bestCard, tierInfo, totalCash, `${tierInfo.label} PULL!`);
-      }
-    } else {
-      // Manual pulls get full-screen cutscenes on rare discoveries / big mythic hits (with cooldown)
-      const manualCutscene =
-        (hadNewDiscovery && tierInfo.fxLevel >= 2) ||
-        (hadNewBest && tierInfo.fxLevel >= 3) ||
-        (tierInfo.fxLevel >= 5 && cooldownOk);
-      if (manualCutscene) {
-        openCutscene(
-          bestCard,
-          tierInfo,
-          totalCash,
-          hadNewBest ? 'NEW BEST PULL!' : hadNewDiscovery ? `${tierInfo.label} DISCOVERY!` : `${tierInfo.label} PULL!`
-        );
-      }
-    }
+  // Full-screen Discovery Cutscene ONLY on NEW discoveries (never repeats for duplicates!)
+  if (hadNewDiscovery && !elSkipCutscene.checked) {
+    openCutscene(
+      displayCard,
+      tierInfo,
+      totalCash,
+      hadNewBest ? 'NEW BEST DISCOVERY!' : 'NEW DISCOVERY!'
+    );
   }
 
   // In-place updates (zero innerHTML replacement on Shop or Collection!)
@@ -595,20 +644,17 @@ function renderCardSpotlight(card, tier, totalCash, pullCount, isBest, isNew, is
   elCardFlavor.textContent = card.flavor;
   elCardPayout.textContent = `+$${formatShort(totalCash)}${pullCount > 1 ? ` across ${pullCount} cards` : ''}`;
 
-  if (isBest) {
-    elCardTag.textContent = 'NEW BEST!';
+  if (isNew) {
+    elCardTag.textContent = isBest ? 'NEW BEST!' : 'NEW!';
     elCardTag.classList.remove('hidden');
-  } else if (isNew) {
-    elCardTag.textContent = 'NEW!';
-    elCardTag.classList.remove('hidden');
+    elSpotlight.classList.add(tier.fxLevel >= 3 ? 'shake' : 'pop');
   } else {
     elCardTag.classList.add('hidden');
   }
-
-  elSpotlight.classList.add(tier.fxLevel >= 3 ? 'shake' : 'pop');
 }
 
 function openCutscene(card, tier, totalCash, headline) {
+  stopHoldBuy();
   cutsceneOpen = true;
   elCutscene.style.setProperty('--cut-color', tier.color);
   elCutscene.style.setProperty('--cut-glow', tier.glow);
@@ -727,14 +773,28 @@ elBox.addEventListener('click', (e) => {
   triggerPull(false, coords);
 });
 
+let spaceHeld = false;
+
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
+    if (e.repeat || spaceHeld) return;
+    spaceHeld = true;
     if (cutsceneOpen) closeCutscene();
     else triggerPull(false);
   } else if (e.key === 'Escape' && cutsceneOpen) {
     closeCutscene();
   }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') {
+    spaceHeld = false;
+  }
+});
+
+window.addEventListener('blur', () => {
+  spaceHeld = false;
 });
 
 elCutClose.addEventListener('click', closeCutscene);

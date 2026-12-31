@@ -820,8 +820,10 @@ kbd {
   filter: brightness(1.1);
 }
 
-.buy-btn:active:not(:disabled) {
-  transform: scale(0.96);
+.buy-btn:active:not(:disabled),
+.buy-btn.holding:not(:disabled) {
+  transform: scale(0.94);
+  filter: brightness(1.16);
 }
 
 .buy-btn:disabled {

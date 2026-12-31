@@ -27,6 +27,19 @@ export class VFXCanvas {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  /** Spawns only a clean floating +$ cash label (for duplicate pulls with no animation). */
+  spawnCashOnly(x, y, cashLabel) {
+    if (!cashLabel || this.floaters.length >= 14) return;
+    this.floaters.push({
+      x: x + (Math.random() - 0.5) * 44,
+      y: y - 42,
+      text: cashLabel,
+      color: '#ffe082',
+      scale: 0.95,
+      life: 0.72,
+    });
+  }
+
   burst(x, y, color, fxLevel = 0, cashLabel = '', isAuto = false) {
     const counts = isAuto
       ? [3, 6, 12, 20, 32, 48, 70, 95, 130]
