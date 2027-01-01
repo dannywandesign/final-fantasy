@@ -10,7 +10,7 @@
     <!-- Full-screen particle, shockwave & floating cash overlay -->
     <canvas id="vfx-canvas" aria-hidden="true"></canvas>
 
-    <!-- Non-blocking Lucky Pull Toast Stack (so Auto-Opener never blocks gameplay) -->
+    <!-- Non-blocking Lucky Pull Toast Stack -->
     <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
 
     <div class="app">
@@ -47,7 +47,7 @@
           <button id="btn-auto-toggle" class="icon-btn icon-btn-auto hidden" title="Pause or resume Auto-Opener">
             🤖 Auto: ON
           </button>
-          <label class="toggle-chip" title="Skip dramatic reveal popups">
+          <label class="toggle-chip" title="Skip discovery reveal popups">
             <input id="chk-skip-cutscene" type="checkbox" />
             <span>Fast</span>
           </label>
@@ -58,22 +58,27 @@
 
       <!-- Main 3-Column Game Arena -->
       <main class="arena">
-        <!-- Left: Collection Index & Pull History -->
+        <!-- Left: Multi-Set Collection Index & Pull History -->
         <aside class="panel side-panel">
           <div class="panel-tabs">
             <button class="tab-btn active" data-left-tab="index">
-              Collection <span id="collection-count" class="pill-count">0/28</span>
+              Collections <span id="collection-count" class="pill-count">0/48</span>
             </button>
             <button class="tab-btn" data-left-tab="history">Recent</button>
           </div>
+
+          <!-- Collection Set Filter Bar -->
+          <div id="collection-filters" class="collection-filters"></div>
+          <div id="collection-banner" class="collection-banner hidden"></div>
+
           <div id="left-index" class="panel-scroll collection-list"></div>
           <div id="left-history" class="panel-scroll history-list hidden"></div>
         </aside>
 
-        <!-- Center: Pulled Card Spotlight + The Clickable Box -->
+        <!-- Center: Relic Loadout + Pulled Card Spotlight + Clickable Box -->
         <section class="center-stage">
-          <!-- Active Potion / Buff Banners -->
-          <div id="active-buffs" class="buff-strip"></div>
+          <!-- 3 Equippable Relic Loadout Slots -->
+          <div id="relic-loadout" class="relic-loadout" aria-label="Equipped Relics"></div>
 
           <!-- Latest Pulled Card Display -->
           <div id="card-spotlight" class="card-spotlight empty">
@@ -85,14 +90,14 @@
             <div id="card-icon" class="card-icon">✨</div>
             <div id="card-name" class="card-name">Press the Box!</div>
             <div id="card-odds" class="card-odds">Odds from 1 in 2 to 1 in 10,000,000,000</div>
-            <div id="card-flavor" class="card-flavor">Every pull earns Cash &amp; chases mythic cards.</div>
+            <div id="card-flavor" class="card-flavor">4 Collections · 48 Cards · Equippable Relics</div>
             <div id="card-payout" class="card-payout"></div>
           </div>
 
           <!-- The Interactive Mystery Box -->
           <div class="box-wrap">
             <div id="box-aura" class="box-aura"></div>
-            <button id="luck-box" class="luck-box tier-cardboard" type="button" aria-label="Open Luck Box">
+            <button id="luck-box" class="luck-box" type="button" aria-label="Open Luck Box">
               <span class="box-lid"></span>
               <span class="box-strap-v"></span>
               <span class="box-strap-h"></span>
@@ -102,36 +107,38 @@
             <div id="box-tier-name" class="box-tier-name">Mystery Box</div>
           </div>
 
-          <!-- 10th-Pull Lucky Surge Meter -->
+          <!-- Lucky Surge Meter (Dynamic pip count via Surge Accelerator!) -->
           <div class="surge-bar-wrap">
             <div class="surge-head">
               <span id="surge-title">LUCKY SURGE</span>
               <span id="surge-mult-label" class="surge-mult">5x on 10th pull</span>
             </div>
             <div id="surge-pips" class="surge-pips"></div>
-            <p class="space-hint">Click the box or press <kbd>Space</kbd> to pull</p>
+            <p class="space-hint">Click the box or tap <kbd>Space</kbd> · Hold upgrades to rapid-buy</p>
           </div>
         </section>
 
-        <!-- Right: Shop (Upgrades / Box Evolutions / Potions) -->
+        <!-- Right: Shop (Upgrades / Boxes / Relics) -->
         <aside class="panel side-panel">
           <div class="panel-tabs">
             <button class="tab-btn active" data-shop-tab="upgrades">Upgrades</button>
             <button class="tab-btn" data-shop-tab="boxes">Boxes</button>
-            <button class="tab-btn" data-shop-tab="potions">Potions</button>
+            <button class="tab-btn" data-shop-tab="relics">
+              Relics <span id="relic-slot-count" class="pill-count">0/3</span>
+            </button>
           </div>
           <div id="shop-upgrades" class="panel-scroll shop-list"></div>
           <div id="shop-boxes" class="panel-scroll shop-list hidden"></div>
-          <div id="shop-potions" class="panel-scroll shop-list hidden"></div>
+          <div id="shop-relics" class="panel-scroll shop-list hidden"></div>
         </aside>
       </main>
     </div>
 
-    <!-- Dramatic Lucky Pull Cutscene Overlay -->
+    <!-- Dramatic New Discovery Cutscene Overlay -->
     <div id="cutscene-overlay" class="cutscene-overlay hidden" role="dialog" aria-modal="true">
       <div id="cutscene-rays" class="cutscene-rays"></div>
       <div id="cutscene-card" class="cutscene-card">
-        <div id="cutscene-badge" class="cutscene-badge">LEGENDARY PULL!</div>
+        <div id="cutscene-badge" class="cutscene-badge">NEW DISCOVERY!</div>
         <div id="cutscene-icon" class="cutscene-icon">🌀</div>
         <h2 id="cutscene-name">THE SINGULARITY</h2>
         <div id="cutscene-odds" class="cutscene-odds">1 in 10,000,000,000</div>

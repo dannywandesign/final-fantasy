@@ -324,39 +324,131 @@ body {
   scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
+/* Collection Filter Pills & Set Bonus Banner */
+.collection-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--panel-border);
+  background: rgba(8, 10, 18, 0.35);
+}
+
+.filter-pill {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 99px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.filter-pill:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.filter-pill.active {
+  background: rgba(255, 202, 75, 0.16);
+  color: var(--gold);
+  border-color: var(--gold);
+}
+
+.filter-pill.completed {
+  border-color: rgba(76, 227, 138, 0.55);
+  color: var(--green);
+}
+
+.collection-banner {
+  padding: 7px 10px;
+  font-size: 11.5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  background: rgba(12, 16, 30, 0.7);
+  border-bottom: 1px solid var(--panel-border);
+  color: var(--muted);
+}
+
+.collection-banner strong {
+  color: var(--text);
+}
+
+.set-bonus-badge {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--gold);
+}
+
+.set-bonus-badge.active {
+  background: rgba(76, 227, 138, 0.18);
+  border: 1px solid rgba(76, 227, 138, 0.55);
+  color: var(--green);
+}
+
 /* Center Stage */
 .center-stage {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  padding: 14px 12px;
+  gap: 16px;
+  padding: 12px;
   position: relative;
 }
 
-.buff-strip {
+/* 3-Slot Equippable Relic Loadout Bar */
+.relic-loadout {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 390px;
+}
+
+.relic-slot {
+  flex: 1 1 105px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-height: 24px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(14, 18, 30, 0.75);
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
 }
 
-.buff-pill {
-  font-size: 11.5px;
-  font-weight: 800;
-  padding: 4px 10px;
-  border-radius: 99px;
-  background: rgba(255, 202, 75, 0.15);
-  border: 1px solid var(--gold);
-  color: #fff3cc;
-  animation: pulseSoft 1.2s infinite alternate;
+.relic-slot:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  color: var(--text);
 }
 
-@keyframes pulseSoft {
-  from { transform: scale(1); }
-  to { transform: scale(1.04); }
+.relic-slot.filled {
+  border-style: solid;
+  border-color: var(--relic-color, var(--gold));
+  background: rgba(24, 28, 46, 0.92);
+  color: var(--text);
+  box-shadow: 0 0 14px rgba(0, 0, 0, 0.35);
+}
+
+.relic-slot-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Pulled Card Spotlight */
@@ -628,7 +720,7 @@ body {
 
 .surge-pips {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
+  grid-template-columns: repeat(var(--pip-count, 10), 1fr);
   gap: 5px;
 }
 
@@ -814,6 +906,18 @@ kbd {
   background: linear-gradient(180deg, #2fb86a 0%, #1e874b 100%);
   border-color: #7ef2ad;
   color: #062111;
+}
+
+.buy-btn.equipped-btn {
+  background: linear-gradient(180deg, #d99b26 0%, #996712 100%);
+  border-color: #ffe28a;
+  color: #1c1200;
+}
+
+.buy-btn.equip-btn {
+  background: linear-gradient(180deg, #3a6cd4 0%, #244796 100%);
+  border-color: #8ab4ff;
+  color: #f3f7ff;
 }
 
 .buy-btn.can-buy:hover {
