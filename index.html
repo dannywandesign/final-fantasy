@@ -10,7 +10,10 @@
     <!-- Full-screen particle, shockwave & floating cash overlay -->
     <canvas id="vfx-canvas" aria-hidden="true"></canvas>
 
-    <!-- Non-blocking Lucky Pull Toast Stack -->
+    <!-- Clickable Floating Golden Cards Layer (Cookie Clicker style!) -->
+    <div id="golden-layer" class="golden-layer"></div>
+
+    <!-- Non-blocking Toast Stack (Achievements, Frenzies, Set Bonuses) -->
     <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
 
     <div class="app">
@@ -44,6 +47,9 @@
         </div>
 
         <div class="top-controls">
+          <button id="btn-ascend" class="icon-btn icon-btn-ascend" title="Ascend for permanent Star Shards & Heavenly Perks">
+            ✨ Ascend <span id="ascend-badge" class="ascend-badge hidden">+0</span>
+          </button>
           <button id="btn-auto-toggle" class="icon-btn icon-btn-auto hidden" title="Pause or resume Auto-Opener">
             🤖 Auto: ON
           </button>
@@ -56,13 +62,22 @@
         </div>
       </header>
 
+      <!-- Clickable Cookie-Clicker-Style News Ticker -->
+      <button id="news-ticker" class="news-ticker" type="button" title="Click for next headline (watch for Golden Headlines!)">
+        <span class="ticker-tag">NEWS</span>
+        <span id="news-text" class="news-text">Welcome to LUCK BOX — press the box to test your fate!</span>
+      </button>
+
       <!-- Main 3-Column Game Arena -->
       <main class="arena">
-        <!-- Left: Multi-Set Collection Index & Pull History -->
+        <!-- Left: Collections, Trophies & Pull History -->
         <aside class="panel side-panel">
           <div class="panel-tabs">
             <button class="tab-btn active" data-left-tab="index">
-              Collections <span id="collection-count" class="pill-count">0/48</span>
+              Cards <span id="collection-count" class="pill-count">0/48</span>
+            </button>
+            <button class="tab-btn" data-left-tab="trophies">
+              🏆 <span id="trophy-count" class="pill-count">0/22</span>
             </button>
             <button class="tab-btn" data-left-tab="history">Recent</button>
           </div>
@@ -70,14 +85,19 @@
           <!-- Collection Set Filter Bar -->
           <div id="collection-filters" class="collection-filters"></div>
           <div id="collection-banner" class="collection-banner hidden"></div>
+          <div id="trophy-banner" class="collection-banner hidden"></div>
 
           <div id="left-index" class="panel-scroll collection-list"></div>
+          <div id="left-trophies" class="panel-scroll collection-list hidden"></div>
           <div id="left-history" class="panel-scroll history-list hidden"></div>
         </aside>
 
-        <!-- Center: Relic Loadout + Pulled Card Spotlight + Clickable Box -->
+        <!-- Center: Active Frenzy Buffs + Relic Loadout + Card Spotlight + Box + Fever -->
         <section class="center-stage">
-          <!-- 3 Equippable Relic Loadout Slots -->
+          <!-- Active Golden Frenzy Buff Bar -->
+          <div id="frenzy-strip" class="frenzy-strip"></div>
+
+          <!-- Equippable Relic Loadout Slots (3 base, 4 with Ascension Perk) -->
           <div id="relic-loadout" class="relic-loadout" aria-label="Equipped Relics"></div>
 
           <!-- Latest Pulled Card Display -->
@@ -90,11 +110,11 @@
             <div id="card-icon" class="card-icon">✨</div>
             <div id="card-name" class="card-name">Press the Box!</div>
             <div id="card-odds" class="card-odds">Odds from 1 in 2 to 1 in 10,000,000,000</div>
-            <div id="card-flavor" class="card-flavor">4 Collections · 48 Cards · Equippable Relics</div>
+            <div id="card-flavor" class="card-flavor">Catch Golden Cards · Ignite Click Fever · Ascend!</div>
             <div id="card-payout" class="card-payout"></div>
           </div>
 
-          <!-- The Interactive Mystery Box -->
+          <!-- The Interactive Mystery Box + Click Fever Ring -->
           <div class="box-wrap">
             <div id="box-aura" class="box-aura"></div>
             <button id="luck-box" class="luck-box" type="button" aria-label="Open Luck Box">
@@ -107,14 +127,26 @@
             <div id="box-tier-name" class="box-tier-name">Mystery Box</div>
           </div>
 
-          <!-- Lucky Surge Meter (Dynamic pip count via Surge Accelerator!) -->
-          <div class="surge-bar-wrap">
-            <div class="surge-head">
-              <span id="surge-title">LUCKY SURGE</span>
-              <span id="surge-mult-label" class="surge-mult">5x on 10th pull</span>
+          <!-- Click Fever Combo Meter + Lucky Surge Meter -->
+          <div class="meters-stack">
+            <div class="fever-wrap">
+              <div class="surge-head">
+                <span id="fever-title">🔥 CLICK FEVER</span>
+                <span id="fever-val" class="fever-val">1.0x (Idle)</span>
+              </div>
+              <div class="fever-track">
+                <div id="fever-fill" class="fever-fill"></div>
+              </div>
             </div>
-            <div id="surge-pips" class="surge-pips"></div>
-            <p class="space-hint">Click the box or tap <kbd>Space</kbd> · Hold upgrades to rapid-buy</p>
+
+            <div class="surge-bar-wrap">
+              <div class="surge-head">
+                <span id="surge-title">LUCKY SURGE</span>
+                <span id="surge-mult-label" class="surge-mult">5x on #10 pull</span>
+              </div>
+              <div id="surge-pips" class="surge-pips"></div>
+              <p class="space-hint">Click fast for Fever · Catch ✨ Golden Cards · Hold upgrades to rapid-buy</p>
+            </div>
           </div>
         </section>
 
@@ -145,6 +177,41 @@
         <p id="cutscene-flavor" class="cutscene-flavor"></p>
         <div id="cutscene-cash" class="cutscene-cash">+$0</div>
         <button id="btn-cutscene-close" class="cutscene-btn">CLAIM &amp; CONTINUE</button>
+      </div>
+    </div>
+
+    <!-- Ascension / Rebirth Modal (Heavenly Star Shards & Perks) -->
+    <div id="ascend-modal" class="ascend-modal hidden" role="dialog" aria-modal="true">
+      <div class="ascend-card">
+        <div class="ascend-head">
+          <h2>✨ SHATTER THE VAULT (ASCEND)</h2>
+          <button id="btn-ascend-close" class="icon-btn" type="button">✕</button>
+        </div>
+        <p class="ascend-desc">
+          Reset Cash, Upgrades, Boxes &amp; Relics to harvest permanent <strong>⭐ Star Shards</strong>.
+          You <strong>KEEP</strong> all discovered Cards, Trophies, and Heavenly Perks forever!
+        </p>
+        <div class="ascend-stats">
+          <div class="ascend-stat">
+            <span>Owned Star Shards</span>
+            <strong id="asc-owned">0 ⭐</strong>
+          </div>
+          <div class="ascend-stat">
+            <span>Pending on Ascend</span>
+            <strong id="asc-pending" class="gold">+0 ⭐</strong>
+          </div>
+          <div class="ascend-stat">
+            <span>Shard Bonus (+25% each)</span>
+            <strong id="asc-bonus">1.0x</strong>
+          </div>
+        </div>
+        <div id="ascend-req" class="ascend-req"></div>
+        <button id="btn-do-ascend" class="ascend-action-btn" type="button">
+          ASCEND NOW
+        </button>
+
+        <h3 class="perks-heading">Heavenly Perks (Spend Star Shards)</h3>
+        <div id="ascend-perks" class="perks-list"></div>
       </div>
     </div>
 

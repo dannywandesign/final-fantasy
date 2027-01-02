@@ -1,8 +1,13 @@
 /**
  * LUCK BOX — RNG Card Clicker Engine
  * ----------------------------------
- * 4 Themed Card Collections (48 cards, 1 in 2 → 1 in 10,000,000,000),
- * 9 Hold-to-Buy Upgrades, 10 Box Evolutions, and 10 Equippable Relics (3 Slots).
+ * 4 Themed Collections (48 cards, 1 in 2 → 1 in 10B), 9 Hold-to-Buy Upgrades,
+ * 10 Box Evolutions, 10 Equippable Relics, plus Cookie Clicker-style:
+ *  - Floating clickable Golden Cards (Frenzies, Click Frenzy, Jackpots, Mega Pulls)
+ *  - Click Fever combo gauge
+ *  - Clickable dynamic News Ticker (with Golden Headlines)
+ *  - 22 Achievements (Trophies) granting permanent Luck & Cash
+ *  - Ascension / Star Shards & permanent Heavenly Perks
  */
 
 import {
@@ -29,6 +34,13 @@ import {
   getPrestigeMult,
   formatMult,
 } from './data/shop.js';
+import {
+  GOLDEN_EVENTS,
+  ACHIEVEMENTS,
+  ASCENSION_PERKS,
+  calcTotalStarShards,
+  getNewsHeadlines,
+} from './data/events.js';
 import { sound } from './engine/audio.js';
 import { VFXCanvas } from './engine/vfx.js';
 
@@ -42,18 +54,27 @@ const elLuck = document.getElementById('stat-luck');
 const elBest = document.getElementById('stat-best');
 const elPulls = document.getElementById('stat-pulls');
 const elColCount = document.getElementById('collection-count');
+const elTrophyCount = document.getElementById('trophy-count');
 const elRelicSlotCount = document.getElementById('relic-slot-count');
+
+const elGoldenLayer = document.getElementById('golden-layer');
+const elToastStack = document.getElementById('toast-stack');
+const elNewsTicker = document.getElementById('news-ticker');
+const elNewsText = document.getElementById('news-text');
+const elFrenzyStrip = document.getElementById('frenzy-strip');
 
 const elColFilters = document.getElementById('collection-filters');
 const elColBanner = document.getElementById('collection-banner');
+const elTrophyBanner = document.getElementById('trophy-banner');
 const elLeftIndex = document.getElementById('left-index');
+const elLeftTrophies = document.getElementById('left-trophies');
 const elLeftHistory = document.getElementById('left-history');
+
 const elShopUpgrades = document.getElementById('shop-upgrades');
 const elShopBoxes = document.getElementById('shop-boxes');
 const elShopRelics = document.getElementById('shop-relics');
 
 const elRelicLoadout = document.getElementById('relic-loadout');
-const elToastStack = document.getElementById('toast-stack');
 const elSpotlight = document.getElementById('card-spotlight');
 const elCardTier = document.getElementById('card-tier');
 const elCardTag = document.getElementById('card-tag');
@@ -67,6 +88,9 @@ const elBoxWrap = document.querySelector('.box-wrap');
 const elBox = document.getElementById('luck-box');
 const elBoxEmblem = document.getElementById('box-emblem');
 const elBoxTierName = document.getElementById('box-tier-name');
+const elFeverTitle = document.getElementById('fever-title');
+const elFeverVal = document.getElementById('fever-val');
+const elFeverFill = document.getElementById('fever-fill');
 const elSurgeTitle = document.getElementById('surge-title');
 const elSurgeMultLabel = document.getElementById('surge-mult-label');
 const elSurgePips = document.getElementById('surge-pips');
@@ -80,13 +104,25 @@ const elCutFlavor = document.getElementById('cutscene-flavor');
 const elCutCash = document.getElementById('cutscene-cash');
 const elCutClose = document.getElementById('btn-cutscene-close');
 
+const elBtnAscend = document.getElementById('btn-ascend');
+const elAscendBadge = document.getElementById('ascend-badge');
+const elAscendModal = document.getElementById('ascend-modal');
+const elBtnAscendClose = document.getElementById('btn-ascend-close');
+const elAscOwned = document.getElementById('asc-owned');
+const elAscPending = document.getElementById('asc-pending');
+const elAscBonus = document.getElementById('asc-bonus');
+const elAscReq = document.getElementById('ascend-req');
+const elBtnDoAscend = document.getElementById('btn-do-ascend');
+const elAscPerks = document.getElementById('ascend-perks');
+
 const elAutoToggle = document.getElementById('btn-auto-toggle');
 const elSkipCutscene = document.getElementById('chk-skip-cutscene');
 const elSoundBtn = document.getElementById('btn-sound');
 const elResetBtn = document.getElementById('btn-reset');
 
-// Cached DOM node references for zero-thrash in-place updates
+// Cached DOM references for zero-thrash in-place updates
 const colRows = new Map();
+const trophyRows = new Map();
 const filterButtons = new Map();
 const upgRefs = new Map();
 const boxRefs = new Map();
@@ -96,11 +132,19 @@ const relicRefs = new Map();
 function createFreshState() {
   return {
     cash: 0,
+    lifetimeCash: 0,
     totalPulls: 0,
     surgeCounter: 0,
     bestOdds: 0,
     boxTier: 0,
     autoEnabled: true,
+    goldenClicked: 0,
+    maxFeverReached: 1,
+    ascensions: 0,
+    starShards: 0,
+    totalStarShardsEarned: 0,
+    ascensionPerks: [],
+    achievements: [],
     upgrades: {
       luck: 0,
       cash: 0,
@@ -112,9 +156,9 @@ function createFreshState() {
       autoMulti: 0,
       prestige: 0,
     },
-    discovered: {}, // cardId -> count
-    ownedRelics: [], // array of relic ids
-    equippedRelics: [], // up to 3 relic ids
+    discovered: {},
+    ownedRelics: [],
+    equippedRelics: [],
     history: [],
   };
 }
@@ -122,12 +166,20 @@ function createFreshState() {
 let state = loadState();
 let activeCollectionFilter = 'all';
 let cutsceneOpen = false;
+let ascendOpen = false;
+let activeFrenzies = []; // [{ id, name, icon, luckMult, cashMult, bonusMulti, remaining, color }]
+let feverEnergy = 0; // 0..100 -> maps to 1.0x..5.0x Click Fever!
+let goldenSpawnTimer = 14 + Math.random() * 8;
+let newsTimer = 9;
+let goldenHeadlineReady = false;
+
 let autoAccum = 0;
 let saveAccum = 0;
 let historyDirty = false;
 let historyThrottle = 0;
 let shopDirty = false;
 let shopThrottle = 0;
+let frenzyUiThrottle = 0;
 let spotlightHoldUntil = 0;
 let spotlightHoldOdds = 0;
 
@@ -137,17 +189,21 @@ function loadState() {
     if (!raw) return createFreshState();
     const parsed = JSON.parse(raw);
     const fresh = createFreshState();
+    const maxSlots = Array.isArray(parsed.ascensionPerks) && parsed.ascensionPerks.includes('extra_relic_slot')
+      ? MAX_EQUIPPED_RELICS + 1
+      : MAX_EQUIPPED_RELICS;
     return {
       ...fresh,
       ...parsed,
+      lifetimeCash: Math.max(parsed.lifetimeCash || 0, parsed.cash || 0),
       boxTier: Math.min(BOX_TIERS.length - 1, Math.max(0, parsed.boxTier || 0)),
       autoEnabled: parsed.autoEnabled !== undefined ? Boolean(parsed.autoEnabled) : true,
       upgrades: { ...fresh.upgrades, ...(parsed.upgrades || {}) },
       discovered: parsed.discovered || {},
       ownedRelics: Array.isArray(parsed.ownedRelics) ? parsed.ownedRelics : [],
-      equippedRelics: Array.isArray(parsed.equippedRelics)
-        ? parsed.equippedRelics.slice(0, MAX_EQUIPPED_RELICS)
-        : [],
+      equippedRelics: Array.isArray(parsed.equippedRelics) ? parsed.equippedRelics.slice(0, maxSlots) : [],
+      achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
+      ascensionPerks: Array.isArray(parsed.ascensionPerks) ? parsed.ascensionPerks : [],
       history: Array.isArray(parsed.history) ? parsed.history.slice(0, 40) : [],
     };
   } catch {
@@ -163,7 +219,39 @@ function saveState() {
   }
 }
 
-// --- Derived Multipliers (Upgrades + Box + Equippable Relics + Collection Set Bonuses) ---
+// --- Derived Multipliers ---
+
+function hasPerk(id) {
+  return state.ascensionPerks.includes(id);
+}
+
+function getMaxRelicSlots() {
+  return hasPerk('extra_relic_slot') ? MAX_EQUIPPED_RELICS + 1 : MAX_EQUIPPED_RELICS;
+}
+
+function getFeverLevel() {
+  return 1 + (feverEnergy / 100) * 4; // 1.0x .. 5.0x
+}
+
+function getFeverBonuses() {
+  const frac = feverEnergy / 100;
+  return {
+    cashMult: 1 + frac * 1.5, // up to 2.5x Cash at max Fever
+    luckMult: 1 + frac * 0.5, // up to 1.5x Luck at max Fever
+  };
+}
+
+function getFrenzyBonuses() {
+  let luckMult = 1;
+  let cashMult = 1;
+  let bonusMulti = 0;
+  for (const f of activeFrenzies) {
+    luckMult *= f.luckMult || 1;
+    cashMult *= f.cashMult || 1;
+    bonusMulti += f.bonusMulti || 0;
+  }
+  return { luckMult, cashMult, bonusMulti };
+}
 
 function getEquippedRelicStats() {
   const stats = {
@@ -200,6 +288,16 @@ function getSetBonuses() {
   };
 }
 
+function getTrophyBonusMult() {
+  return 1 + state.achievements.length * 0.05; // +5% per Trophy (Cookie Clicker Milk style!)
+}
+
+function getAscensionBonusMult() {
+  const shardMult = 1 + (state.totalStarShardsEarned || 0) * 0.25;
+  const perkMult = hasPerk('cosmic_blessing') ? 3 : 1;
+  return shardMult * perkMult;
+}
+
 function getDiscoveredCount() {
   let count = 0;
   for (const c of CARDS) {
@@ -208,12 +306,24 @@ function getDiscoveredCount() {
   return count;
 }
 
-function getBaseLuck() {
+function getBaseLuck(includeFever = false) {
   const box = BOX_TIERS[state.boxTier] || BOX_TIERS[0];
   const relics = getEquippedRelicStats();
   const sets = getSetBonuses();
+  const frenzy = getFrenzyBonuses();
+  const fever = includeFever ? getFeverBonuses().luckMult : 1;
   const prestige = getPrestigeMult(state.upgrades.prestige, getDiscoveredCount());
-  return getLuckUpgradeMult(state.upgrades.luck) * box.luckMult * relics.luckMult * sets.luckMult * prestige;
+  return (
+    getLuckUpgradeMult(state.upgrades.luck) *
+    box.luckMult *
+    relics.luckMult *
+    sets.luckMult *
+    frenzy.luckMult *
+    fever *
+    prestige *
+    getTrophyBonusMult() *
+    getAscensionBonusMult()
+  );
 }
 
 function getEffectiveSurgeMult() {
@@ -223,19 +333,35 @@ function getEffectiveSurgeMult() {
 
 function getEffectiveLuckPreview() {
   const target = getSurgeTarget(state.upgrades.surgeSpeed);
-  let luck = getBaseLuck();
+  let luck = getBaseLuck(true);
   if (state.surgeCounter >= target - 1) {
     luck *= getEffectiveSurgeMult();
   }
   return luck;
 }
 
-function getCashMultiplier() {
+function getCashMultiplier(includeFever = false) {
   const box = BOX_TIERS[state.boxTier] || BOX_TIERS[0];
   const relics = getEquippedRelicStats();
   const sets = getSetBonuses();
+  const frenzy = getFrenzyBonuses();
+  const fever = includeFever ? getFeverBonuses().cashMult : 1;
   const prestige = getPrestigeMult(state.upgrades.prestige, getDiscoveredCount());
-  return getCashUpgradeMult(state.upgrades.cash) * box.cashMult * relics.cashMult * sets.cashMult * prestige;
+  return (
+    getCashUpgradeMult(state.upgrades.cash) *
+    box.cashMult *
+    relics.cashMult *
+    sets.cashMult *
+    frenzy.cashMult *
+    fever *
+    prestige *
+    getTrophyBonusMult() *
+    getAscensionBonusMult()
+  );
+}
+
+function getPendingStarShards() {
+  return Math.max(0, calcTotalStarShards(state.lifetimeCash) - (state.totalStarShardsEarned || 0));
 }
 
 // --- Hold-to-Buy Helper ---
@@ -299,10 +425,310 @@ function attachHoldToBuy(btn, actionFn) {
 window.addEventListener('pointerup', stopHoldBuy);
 window.addEventListener('blur', stopHoldBuy);
 
-// --- One-Time DOM Builders (In-Place Updates = Zero Dropped Clicks!) ---
+// --- Floating Golden Cards (Cookie Clicker Golden Cookies!) ---
+
+function spawnGoldenCard() {
+  if (elGoldenLayer.children.length >= 2) return;
+
+  const orb = document.createElement('button');
+  orb.type = 'button';
+  orb.className = 'golden-orb';
+  orb.setAttribute('aria-label', 'Catch Golden Card');
+  orb.innerHTML = `
+    <span class="golden-orb-icon">✨</span>
+    <span class="golden-orb-label">LUCKY!</span>`;
+
+  const leftPct = 10 + Math.random() * 78;
+  const topPct = 16 + Math.random() * 62;
+  orb.style.left = `${leftPct}%`;
+  orb.style.top = `${topPct}%`;
+
+  const lifespan = hasPerk('golden_magnet') ? 16000 : 11000;
+  let caught = false;
+
+  const expireTimer = setTimeout(() => {
+    if (caught) return;
+    orb.classList.add('fading');
+    setTimeout(() => orb.remove(), 360);
+  }, lifespan);
+
+  orb.addEventListener('click', (e) => {
+    if (caught) return;
+    caught = true;
+    clearTimeout(expireTimer);
+    const rect = orb.getBoundingClientRect();
+    const cx = e.clientX || rect.left + rect.width / 2;
+    const cy = e.clientY || rect.top + rect.height / 2;
+    orb.remove();
+    activateGoldenCard(cx, cy);
+  });
+
+  elGoldenLayer.appendChild(orb);
+  sound.potion();
+}
+
+function activateGoldenCard(x, y) {
+  state.goldenClicked += 1;
+  const ev = GOLDEN_EVENTS[Math.floor(Math.random() * GOLDEN_EVENTS.length)];
+  sound.evolve();
+
+  if (ev.kind === 'buff') {
+    const existing = activeFrenzies.find((f) => f.id === ev.id);
+    if (existing) {
+      existing.remaining += ev.duration;
+    } else {
+      activeFrenzies.push({
+        id: ev.id,
+        name: ev.name,
+        icon: ev.icon,
+        luckMult: ev.luckMult,
+        cashMult: ev.cashMult,
+        bonusMulti: ev.bonusMulti,
+        remaining: ev.duration,
+        color: ev.color,
+      });
+    }
+    vfx.burst(x, y, ev.color, 5, ev.name);
+    showToast(ev.icon, ev.name, ev.desc, `${ev.duration}s`, ev.color);
+    renderFrenzyStrip();
+  } else if (ev.kind === 'jackpot') {
+    const bonus = Math.max(150, Math.round(state.cash * 0.22 + getCashMultiplier(false) * 65));
+    state.cash += bonus;
+    state.lifetimeCash += bonus;
+    vfx.burst(x, y, ev.color, 5, `+$${formatShort(bonus)}!`);
+    showToast(ev.icon, ev.name, 'Instant golden windfall!', `+$${formatShort(bonus)}`, ev.color);
+  } else if (ev.kind === 'mega_pull') {
+    vfx.burst(x, y, ev.color, 6, '100x MEGA PULL!');
+    showToast(ev.icon, ev.name, 'Firing a 100x Luck bonus pull!', '100x LUCK', ev.color);
+    triggerPull(false, { x, y }, 100);
+  }
+
+  checkAchievements();
+  renderTopStats();
+  updateShopInPlace();
+  saveState();
+}
+
+function renderFrenzyStrip() {
+  if (!activeFrenzies.length) {
+    elFrenzyStrip.innerHTML = '';
+    return;
+  }
+  elFrenzyStrip.innerHTML = activeFrenzies
+    .map(
+      (f) => `
+      <span class="frenzy-pill" style="--frenzy-color:${f.color}">
+        ${f.icon} ${f.name} · ${Math.ceil(f.remaining)}s
+      </span>`
+    )
+    .join('');
+}
+
+// --- News Ticker (Clickable + Secret Golden Headlines!) ---
+
+function rotateNews(fromClick = false) {
+  if (fromClick && goldenHeadlineReady) {
+    goldenHeadlineReady = false;
+    elNewsTicker.classList.remove('golden-news');
+    const bonus = Math.max(40, Math.round(getCashMultiplier(false) * 25));
+    state.cash += bonus;
+    state.lifetimeCash += bonus;
+    sound.buy();
+    const rect = elNewsTicker.getBoundingClientRect();
+    vfx.burst(rect.left + rect.width / 2, rect.bottom, '#ffca4b', 3, `+$${formatShort(bonus)} NEWS!`);
+    renderTopStats();
+    updateShopInPlace();
+  }
+
+  // 14% chance of a secret clickable Golden Headline
+  if (Math.random() < 0.14) {
+    goldenHeadlineReady = true;
+    elNewsTicker.classList.add('golden-news');
+    elNewsText.textContent = '✨ BREAKING GOLDEN HEADLINE: Click this news bar right now to claim a hidden cash stash!';
+    return;
+  }
+
+  goldenHeadlineReady = false;
+  elNewsTicker.classList.remove('golden-news');
+  const box = BOX_TIERS[state.boxTier] || BOX_TIERS[0];
+  const headlines = getNewsHeadlines(state, getDiscoveredCount(), CARDS.length, box.name);
+  elNewsText.textContent = headlines[Math.floor(Math.random() * headlines.length)];
+}
+
+// --- Achievements ("Trophies") ---
+
+function buildTrophiesDomOnce() {
+  elLeftTrophies.innerHTML = '';
+  trophyRows.clear();
+  for (const a of ACHIEVEMENTS) {
+    const row = document.createElement('div');
+    row.className = 'col-row locked';
+    row.style.setProperty('--row-color', '#ffca4b');
+    row.innerHTML = `
+      <span class="col-icon">🔒</span>
+      <div class="col-info">
+        <div class="col-name">${a.name}</div>
+        <div class="col-odds">${a.desc}</div>
+      </div>
+      <span class="col-count"></span>`;
+    elLeftTrophies.appendChild(row);
+    trophyRows.set(a.id, {
+      row,
+      icon: row.querySelector('.col-icon'),
+      count: row.querySelector('.col-count'),
+      ach: a,
+    });
+  }
+}
+
+function updateTrophiesUi() {
+  const unlockedSet = new Set(state.achievements);
+  for (const [id, ref] of trophyRows) {
+    const unlocked = unlockedSet.has(id);
+    ref.row.classList.toggle('unlocked', unlocked);
+    ref.row.classList.toggle('locked', !unlocked);
+    ref.icon.textContent = unlocked ? ref.ach.icon : '🔒';
+    ref.count.textContent = unlocked ? '✓' : '';
+  }
+  elTrophyCount.textContent = `${state.achievements.length}/${ACHIEVEMENTS.length}`;
+  const bonusPct = state.achievements.length * 5;
+  elTrophyBanner.innerHTML = `
+    <span><strong>🏆 Fortune Trophies</strong> (${state.achievements.length}/${ACHIEVEMENTS.length})</span>
+    <span class="set-bonus-badge ${bonusPct > 0 ? 'active' : ''}">+${bonusPct}% Luck &amp; Cash</span>`;
+}
+
+function checkAchievements() {
+  const meta = {
+    discoveredCount: getDiscoveredCount(),
+    totalCards: CARDS.length,
+  };
+  let unlockedAny = false;
+  for (const a of ACHIEVEMENTS) {
+    if (state.achievements.includes(a.id)) continue;
+    if (a.check(state, meta)) {
+      state.achievements.push(a.id);
+      unlockedAny = true;
+      showToast(a.icon, 'TROPHY UNLOCKED!', a.name, '+5% ALL', '#ffca4b');
+    }
+  }
+  if (unlockedAny) {
+    sound.potion();
+    updateTrophiesUi();
+    renderTopStats();
+  }
+}
+
+// --- Ascension / Rebirth Modal ---
+
+function openAscendModal() {
+  ascendOpen = true;
+  renderAscendModal();
+  elAscendModal.classList.remove('hidden');
+}
+
+function closeAscendModal() {
+  ascendOpen = false;
+  elAscendModal.classList.add('hidden');
+}
+
+function renderAscendModal() {
+  const pending = getPendingStarShards();
+  elAscOwned.textContent = `${formatShort(state.starShards)} ⭐`;
+  elAscPending.textContent = `+${formatShort(pending)} ⭐`;
+  elAscBonus.textContent = formatMult(getAscensionBonusMult());
+
+  if (pending > 0) {
+    elAscReq.textContent = `Ascending now awards +${formatShort(pending)} Star Shards (permanent +${pending * 25}% Luck & Cash!).`;
+    elBtnDoAscend.disabled = false;
+    elBtnDoAscend.textContent = `ASCEND FOR +${formatShort(pending)} ⭐ STAR SHARDS`;
+  } else {
+    const nextTotal = (state.totalStarShardsEarned || 0) + 1;
+    const neededCash = Math.ceil(25000 * Math.pow(nextTotal, 1 / 0.42));
+    elAscReq.textContent = `Earn $${formatShort(neededCash)} lifetime Cash to unlock your next Star Shard (Current: $${formatShort(state.lifetimeCash)}).`;
+    elBtnDoAscend.disabled = true;
+    elBtnDoAscend.textContent = 'NOT ENOUGH LIFETIME CASH YET';
+  }
+
+  elAscPerks.innerHTML = '';
+  for (const perk of ASCENSION_PERKS) {
+    const owned = hasPerk(perk.id);
+    const canBuy = !owned && state.starShards >= perk.cost;
+    const item = document.createElement('div');
+    item.className = `shop-item ${owned ? 'owned-box' : canBuy ? 'affordable' : ''}`;
+    item.innerHTML = `
+      <div class="shop-head">
+        <span class="shop-title">${perk.icon} ${perk.name}</span>
+        <span class="shop-lv">${owned ? 'OWNED' : `${perk.cost} ⭐`}</span>
+      </div>
+      <div class="shop-desc">${perk.desc}</div>
+      <div class="shop-foot">
+        <span class="shop-effect">Permanent Perk</span>
+        <button class="buy-btn ${canBuy ? 'can-buy' : ''}" type="button" ${canBuy ? '' : 'disabled'}>
+          ${owned ? 'ACTIVE' : `Buy (${perk.cost} ⭐)`}
+        </button>
+      </div>`;
+    const btn = item.querySelector('.buy-btn');
+    btn.addEventListener('click', () => buyAscensionPerk(perk.id));
+    elAscPerks.appendChild(item);
+  }
+}
+
+function buyAscensionPerk(id) {
+  const perk = ASCENSION_PERKS.find((p) => p.id === id);
+  if (!perk || hasPerk(id) || state.starShards < perk.cost) return;
+  state.starShards -= perk.cost;
+  state.ascensionPerks.push(id);
+  sound.evolve();
+  renderRelicLoadout();
+  renderTopStats();
+  renderAscendModal();
+  updateShopInPlace();
+  saveState();
+}
+
+function performAscension() {
+  const pending = getPendingStarShards();
+  if (pending <= 0) return;
+
+  state.ascensions += 1;
+  state.starShards += pending;
+  state.totalStarShardsEarned += pending;
+
+  // Reset run progress, KEEP Collections, Trophies, Star Shards & Heavenly Perks!
+  state.cash = hasPerk('seed_capital') ? 5000 : 0;
+  state.surgeCounter = 0;
+  state.boxTier = 0;
+  state.ownedRelics = [];
+  state.equippedRelics = [];
+  state.upgrades = {
+    luck: 0,
+    cash: 0,
+    auto: hasPerk('seed_capital') ? 2 : 0,
+    multi: 0,
+    surge: 0,
+    surgeSpeed: 0,
+    crit: 0,
+    autoMulti: 0,
+    prestige: 0,
+  };
+  activeFrenzies = [];
+  feverEnergy = 0;
+
+  sound.evolve();
+  const cx = window.innerWidth / 2;
+  const cy = window.innerHeight / 2;
+  vfx.burst(cx, cy, '#d896ff', 7, `+${formatShort(pending)} ⭐ ASCENDED!`);
+  showToast('✨', 'VAULT SHATTERED!', `Gained +${formatShort(pending)} Star Shards!`, formatMult(getAscensionBonusMult()), '#d896ff');
+
+  checkAchievements();
+  renderAll();
+  renderAscendModal();
+  saveState();
+}
+
+// --- One-Time DOM Builders (Collections & Shop) ---
 
 function buildCollectionDomOnce() {
-  // Set Filter Pills
   elColFilters.innerHTML = '';
   filterButtons.clear();
 
@@ -323,12 +749,10 @@ function buildCollectionDomOnce() {
     filterButtons.set(col.id, b);
   }
 
-  // Card Rows
   elLeftIndex.innerHTML = '';
   colRows.clear();
 
   const setMap = Object.fromEntries(COLLECTIONS.map((c) => [c.id, c]));
-
   for (const card of CARDS) {
     const tier = RARITY_TIERS[card.tier];
     const setInfo = setMap[card.set];
@@ -411,14 +835,11 @@ function updateCollectionRow(cardId) {
 }
 
 function updateAllCollectionRows() {
-  for (const card of CARDS) {
-    updateCollectionRow(card.id);
-  }
+  for (const card of CARDS) updateCollectionRow(card.id);
   renderCollectionFiltersAndBanner();
 }
 
 function buildShopDomOnce() {
-  // 1. Upgrades (Hold-to-Buy!)
   elShopUpgrades.innerHTML = '';
   upgRefs.clear();
   for (const u of UPGRADES) {
@@ -446,7 +867,6 @@ function buildShopDomOnce() {
     });
   }
 
-  // 2. Box Evolutions (10 Tiers)
   elShopBoxes.innerHTML = '';
   boxRefs.clear();
   BOX_TIERS.forEach((box, idx) => {
@@ -465,15 +885,9 @@ function buildShopDomOnce() {
     const btn = wrap.querySelector('.buy-btn');
     btn.addEventListener('click', () => buyBoxTier(idx));
     elShopBoxes.appendChild(wrap);
-    boxRefs.set(idx, {
-      wrap,
-      lv: wrap.querySelector('.shop-lv'),
-      btn,
-      box,
-    });
+    boxRefs.set(idx, { wrap, lv: wrap.querySelector('.shop-lv'), btn, box });
   });
 
-  // 3. Equippable Relics (Replaces Potions!)
   elShopRelics.innerHTML = '';
   relicRefs.clear();
   for (const r of RELICS) {
@@ -492,12 +906,7 @@ function buildShopDomOnce() {
     const btn = wrap.querySelector('.buy-btn');
     btn.addEventListener('click', () => handleRelicAction(r.id));
     elShopRelics.appendChild(wrap);
-    relicRefs.set(r.id, {
-      wrap,
-      lv: wrap.querySelector('.shop-lv'),
-      btn,
-      relic: r,
-    });
+    relicRefs.set(r.id, { wrap, lv: wrap.querySelector('.shop-lv'), btn, relic: r });
   }
 }
 
@@ -535,7 +944,8 @@ function updateShopInPlace() {
     ref.btn.disabled = !canBuy;
   }
 
-  const slotsFull = state.equippedRelics.length >= MAX_EQUIPPED_RELICS;
+  const maxSlots = getMaxRelicSlots();
+  const slotsFull = state.equippedRelics.length >= maxSlots;
   for (const [id, ref] of relicRefs) {
     const owned = state.ownedRelics.includes(id);
     const equipped = state.equippedRelics.includes(id);
@@ -551,7 +961,7 @@ function updateShopInPlace() {
       ref.btn.classList.add('equipped-btn');
       ref.btn.disabled = false;
     } else if (owned) {
-      ref.btn.textContent = slotsFull ? 'Slots 3/3' : 'Equip';
+      ref.btn.textContent = slotsFull ? `Slots ${maxSlots}/${maxSlots}` : 'Equip';
       if (!slotsFull) ref.btn.classList.add('equip-btn');
       ref.btn.disabled = slotsFull;
     } else {
@@ -596,6 +1006,7 @@ function buyBoxTier(idx) {
   sound.evolve();
   const center = getBoxCenter();
   vfx.burst(center.x, center.y, box.accent, 5, `${box.name.toUpperCase()}!`);
+  checkAchievements();
   renderBoxAppearance();
   renderTopStats();
   updateShopInPlace();
@@ -608,19 +1019,20 @@ function handleRelicAction(id) {
 
   const owned = state.ownedRelics.includes(id);
   const equipped = state.equippedRelics.includes(id);
+  const maxSlots = getMaxRelicSlots();
 
   if (equipped) {
     state.equippedRelics = state.equippedRelics.filter((x) => x !== id);
     sound.buy();
   } else if (owned) {
-    if (state.equippedRelics.length >= MAX_EQUIPPED_RELICS) return;
+    if (state.equippedRelics.length >= maxSlots) return;
     state.equippedRelics.push(id);
     sound.potion();
   } else {
     if (state.cash < relic.cost) return;
     state.cash -= relic.cost;
     state.ownedRelics.push(id);
-    if (state.equippedRelics.length < MAX_EQUIPPED_RELICS) {
+    if (state.equippedRelics.length < maxSlots) {
       state.equippedRelics.push(id);
     }
     sound.evolve();
@@ -628,6 +1040,7 @@ function handleRelicAction(id) {
     vfx.burst(center.x, center.y, relic.color, 4, `${relic.icon} ${relic.name.toUpperCase()}!`);
   }
 
+  checkAchievements();
   renderRelicLoadout();
   renderTopStats();
   renderSurgeMeter();
@@ -645,8 +1058,17 @@ function getBoxCenter() {
   };
 }
 
-function triggerPull(isAuto = false, clickCoords = null) {
-  if (cutsceneOpen) return;
+function triggerPull(isAuto = false, clickCoords = null, bonusLuckOverride = 1) {
+  if (cutsceneOpen || ascendOpen) return;
+
+  // Manual clicks charge Click Fever!
+  if (!isAuto && bonusLuckOverride === 1) {
+    const gain = hasPerk('heavenly_fever') ? 24 : 14;
+    feverEnergy = Math.min(100, feverEnergy + gain);
+    const lv = getFeverLevel();
+    if (lv > state.maxFeverReached) state.maxFeverReached = lv;
+    renderFeverMeter();
+  }
 
   const surgeTarget = getSurgeTarget(state.upgrades.surgeSpeed);
   const isSurge = state.surgeCounter >= surgeTarget - 1;
@@ -654,15 +1076,16 @@ function triggerPull(isAuto = false, clickCoords = null) {
 
   const relics = getEquippedRelicStats();
   const sets = getSetBonuses();
-  const effectiveLuck = getBaseLuck() * surgeMult;
+  const frenzy = getFrenzyBonuses();
+  const effectiveLuck = getBaseLuck(!isAuto) * surgeMult * bonusLuckOverride;
 
   state.surgeCounter = isSurge ? 0 : state.surgeCounter + 1;
 
   const pullCount = isAuto
     ? 1 + (state.upgrades.autoMulti || 0)
-    : 1 + (state.upgrades.multi || 0) + relics.bonusMulti + sets.bonusMulti;
+    : 1 + (state.upgrades.multi || 0) + relics.bonusMulti + sets.bonusMulti + frenzy.bonusMulti;
 
-  const cashMult = getCashMultiplier();
+  const cashMult = getCashMultiplier(!isAuto);
   const critChance = Math.min(0.8, getCritChance(state.upgrades.crit) + relics.bonusCrit);
 
   let bestCard = null;
@@ -703,6 +1126,7 @@ function triggerPull(isAuto = false, clickCoords = null) {
   const hadNewDiscovery = Boolean(rarestNewCard);
 
   state.cash += totalCash;
+  state.lifetimeCash += totalCash;
   state.history.unshift({
     id: displayCard.id,
     name: displayCard.name,
@@ -715,7 +1139,6 @@ function triggerPull(isAuto = false, clickCoords = null) {
   });
   if (state.history.length > 40) state.history.pop();
 
-  // Tactile box bounce on manual clicks
   if (!isAuto) {
     elBox.classList.remove('pressed');
     void elBox.offsetWidth;
@@ -723,7 +1146,7 @@ function triggerPull(isAuto = false, clickCoords = null) {
     setTimeout(() => elBox.classList.remove('pressed'), 90);
   }
 
-  // Animations ONLY play on NEW discoveries; duplicates appear cleanly without replaying animations!
+  // Discovery-only reveal animations; duplicates show cleanly!
   const tierInfo = RARITY_TIERS[displayCard.tier];
   const origin = clickCoords || getBoxCenter();
   const cashPopup = `+$${formatShort(totalCash)}${hadCrit ? ' CRIT!' : ''}${pullCount > 1 ? ` (${pullCount}x)` : ''}`;
@@ -736,7 +1159,6 @@ function triggerPull(isAuto = false, clickCoords = null) {
     vfx.spawnCashOnly(origin.x, origin.y, cashPopup);
   }
 
-  // Update Spotlight Card
   const now = performance.now();
   const canUpdateSpotlight =
     hadNewDiscovery ||
@@ -755,17 +1177,15 @@ function triggerPull(isAuto = false, clickCoords = null) {
     }
   }
 
-  // Check if a Collection Set was JUST completed!
   if (hadNewDiscovery) {
     const nextProgress = getCollectionProgress(state.discovered);
     for (const col of COLLECTIONS) {
       if (!prevProgress[col.id]?.completed && nextProgress[col.id]?.completed) {
-        showSetCompleteToast(col);
+        showToast(col.icon, 'COLLECTION COMPLETE!', col.fullName, col.bonusText, col.color);
       }
     }
   }
 
-  // Full-screen Discovery Cutscene ONLY on NEW discoveries!
   if (hadNewDiscovery && !elSkipCutscene.checked) {
     openCutscene(
       displayCard,
@@ -775,7 +1195,7 @@ function triggerPull(isAuto = false, clickCoords = null) {
     );
   }
 
-  // In-place updates (zero dropped clicks!)
+  checkAchievements();
   renderTopStats();
   renderSurgeMeter();
   for (const id of touchedCards) {
@@ -794,23 +1214,26 @@ function triggerPull(isAuto = false, clickCoords = null) {
   }
 }
 
-function showSetCompleteToast(col) {
+function showToast(icon, head, name, rightText, color) {
   const toast = document.createElement('div');
   toast.className = 'lucky-toast';
-  toast.style.setProperty('--toast-color', col.color);
-  toast.style.setProperty('--toast-glow', `${col.color}88`);
+  toast.style.setProperty('--toast-color', color);
+  toast.style.setProperty('--toast-glow', `${color}77`);
   toast.innerHTML = `
-    <span class="toast-icon">${col.icon}</span>
+    <span class="toast-icon">${icon}</span>
     <div class="toast-body">
-      <div class="toast-head">COLLECTION COMPLETE!</div>
-      <div class="toast-name">${col.fullName}</div>
+      <div class="toast-head">${head}</div>
+      <div class="toast-name">${name}</div>
     </div>
-    <span class="toast-cash">${col.bonusText}</span>`;
+    <span class="toast-cash">${rightText}</span>`;
   elToastStack.prepend(toast);
+  while (elToastStack.children.length > 3) {
+    elToastStack.lastElementChild.remove();
+  }
   setTimeout(() => {
     toast.classList.add('fade-out');
     setTimeout(() => toast.remove(), 260);
-  }, 3600);
+  }, 3000);
 }
 
 function renderCardSpotlight(card, tier, totalCash, pullCount, isBest, isNew, isSurge, isCrit) {
@@ -864,7 +1287,7 @@ function closeCutscene() {
   elCutscene.classList.add('hidden');
 }
 
-// --- Rendering Functions ---
+// --- Rendering Helpers ---
 
 function renderTopStats() {
   elCash.textContent = `$${formatShort(state.cash)}`;
@@ -872,7 +1295,12 @@ function renderTopStats() {
   elBest.textContent = state.bestOdds > 0 ? `1 in ${formatShort(state.bestOdds)}` : '—';
   elPulls.textContent = formatShort(state.totalPulls);
   elColCount.textContent = `${getDiscoveredCount()}/${CARDS.length}`;
-  elRelicSlotCount.textContent = `${state.equippedRelics.length}/${MAX_EQUIPPED_RELICS}`;
+  elRelicSlotCount.textContent = `${state.equippedRelics.length}/${getMaxRelicSlots()}`;
+
+  const pending = getPendingStarShards();
+  elBtnAscend.classList.toggle('ready', pending > 0);
+  elAscendBadge.classList.toggle('hidden', pending <= 0);
+  if (pending > 0) elAscendBadge.textContent = `+${formatShort(pending)}⭐`;
 }
 
 function renderAutoToggle() {
@@ -893,8 +1321,9 @@ function renderBoxAppearance() {
 }
 
 function renderRelicLoadout() {
+  const maxSlots = getMaxRelicSlots();
   elRelicLoadout.innerHTML = '';
-  for (let i = 0; i < MAX_EQUIPPED_RELICS; i++) {
+  for (let i = 0; i < maxSlots; i++) {
     const id = state.equippedRelics[i];
     const relic = id ? RELICS.find((r) => r.id === id) : null;
     const slot = document.createElement('button');
@@ -911,6 +1340,25 @@ function renderRelicLoadout() {
       slot.addEventListener('click', () => switchShopTab('relics'));
     }
     elRelicLoadout.appendChild(slot);
+  }
+}
+
+function renderFeverMeter() {
+  const lv = getFeverLevel();
+  const maxed = feverEnergy >= 98;
+  elFeverFill.style.width = `${Math.round(feverEnergy)}%`;
+  elFeverVal.classList.toggle('maxed', maxed);
+  elBoxWrap.classList.toggle('fever-hot', feverEnergy >= 60);
+  if (feverEnergy < 2) {
+    elFeverTitle.textContent = '🔥 CLICK FEVER';
+    elFeverVal.textContent = '1.0x (Click fast!)';
+  } else if (maxed) {
+    elFeverTitle.textContent = '🔥 MAX FEVER!';
+    elFeverVal.textContent = '5.0x (+150% Cash · +50% Luck)';
+  } else {
+    const b = getFeverBonuses();
+    elFeverTitle.textContent = '🔥 CLICK FEVER';
+    elFeverVal.textContent = `${lv.toFixed(1)}x (+${Math.round((b.cashMult - 1) * 100)}% Cash)`;
   }
 }
 
@@ -974,6 +1422,18 @@ elBox.addEventListener('click', (e) => {
   triggerPull(false, coords);
 });
 
+elNewsTicker.addEventListener('click', () => {
+  newsTimer = 9;
+  rotateNews(true);
+});
+
+elBtnAscend.addEventListener('click', openAscendModal);
+elBtnAscendClose.addEventListener('click', closeAscendModal);
+elAscendModal.addEventListener('click', (e) => {
+  if (e.target === elAscendModal) closeAscendModal();
+});
+elBtnDoAscend.addEventListener('click', performAscension);
+
 let spaceHeld = false;
 
 window.addEventListener('keydown', (e) => {
@@ -982,9 +1442,10 @@ window.addEventListener('keydown', (e) => {
     if (e.repeat || spaceHeld) return;
     spaceHeld = true;
     if (cutsceneOpen) closeCutscene();
-    else triggerPull(false);
-  } else if (e.key === 'Escape' && cutsceneOpen) {
-    closeCutscene();
+    else if (!ascendOpen) triggerPull(false);
+  } else if (e.key === 'Escape') {
+    if (cutsceneOpen) closeCutscene();
+    else if (ascendOpen) closeAscendModal();
   }
 });
 
@@ -1008,17 +1469,24 @@ elAutoToggle.addEventListener('click', () => {
   saveState();
 });
 
-// Tab Switching
+// Left Panel Tabs (Cards / Trophies / Recent)
 document.querySelectorAll('[data-left-tab]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const tab = btn.dataset.leftTab;
     document.querySelectorAll('[data-left-tab]').forEach((b) => b.classList.toggle('active', b === btn));
     const showIndex = tab === 'index';
+    const showTrophies = tab === 'trophies';
+    const showHistory = tab === 'history';
+
     elColFilters.classList.toggle('hidden', !showIndex);
     elLeftIndex.classList.toggle('hidden', !showIndex);
-    elLeftHistory.classList.toggle('hidden', showIndex);
+    elLeftTrophies.classList.toggle('hidden', !showTrophies);
+    elTrophyBanner.classList.toggle('hidden', !showTrophies);
+    elLeftHistory.classList.toggle('hidden', !showHistory);
+
     renderCollectionBanner();
-    if (!showIndex) renderHistory();
+    if (showTrophies) updateTrophiesUi();
+    if (showHistory) renderHistory();
   });
 });
 
@@ -1032,26 +1500,30 @@ elSoundBtn.addEventListener('click', () => {
 });
 
 elResetBtn.addEventListener('click', () => {
-  if (!confirm('Reset all Luck Box progress, cash, upgrades, relics, and discovered cards?')) return;
+  if (!confirm('Reset ALL Luck Box progress including Collections, Trophies & Star Shards?')) return;
   localStorage.removeItem(SAVE_KEY);
   state = createFreshState();
+  activeFrenzies = [];
+  feverEnergy = 0;
   autoAccum = 0;
   spotlightHoldUntil = 0;
   spotlightHoldOdds = 0;
   elToastStack.innerHTML = '';
+  elGoldenLayer.innerHTML = '';
   closeCutscene();
+  closeAscendModal();
   elSpotlight.classList.add('empty');
   elCardTier.textContent = 'READY';
   elCardTag.classList.add('hidden');
   elCardIcon.textContent = '✨';
   elCardName.textContent = 'Press the Box!';
   elCardOdds.textContent = 'Odds from 1 in 2 to 1 in 10,000,000,000';
-  elCardFlavor.textContent = '4 Collections · 48 Cards · Equippable Relics';
+  elCardFlavor.textContent = 'Catch Golden Cards · Ignite Click Fever · Ascend!';
   elCardPayout.textContent = '';
   renderAll();
 });
 
-// --- Main Animation & Auto-Opener Loop ---
+// --- Main Loop ---
 
 let lastTime = performance.now();
 
@@ -1061,18 +1533,65 @@ function tick(now) {
 
   vfx.updateAndRender(dt);
 
-  // Auto-Opener (boosted by Clockwork Gear Relic!)
-  const relics = getEquippedRelicStats();
-  const autoRate = state.autoEnabled ? getAutoRate(state.upgrades.auto) * relics.autoSpeedMult : 0;
-  if (autoRate > 0 && !cutsceneOpen) {
-    autoAccum = Math.min(1.5, autoAccum + dt * autoRate);
-    if (autoAccum >= 1) {
-      autoAccum -= 1;
-      triggerPull(true);
+  const paused = cutsceneOpen || ascendOpen;
+
+  if (!paused) {
+    // 1. Click Fever smooth decay
+    if (feverEnergy > 0) {
+      const decay = hasPerk('heavenly_fever') ? 9 : 18;
+      feverEnergy = Math.max(0, feverEnergy - decay * dt);
+      renderFeverMeter();
+      if (feverEnergy === 0) renderTopStats();
+    }
+
+    // 2. Floating Golden Card spawner
+    goldenSpawnTimer -= dt;
+    if (goldenSpawnTimer <= 0) {
+      const baseWait = hasPerk('golden_magnet') ? 11 : 22;
+      goldenSpawnTimer = baseWait + Math.random() * (hasPerk('golden_magnet') ? 8 : 16);
+      spawnGoldenCard();
+    }
+
+    // 3. Active Golden Frenzies countdown
+    if (activeFrenzies.length > 0) {
+      let expired = false;
+      for (const f of activeFrenzies) {
+        f.remaining -= dt;
+        if (f.remaining <= 0) expired = true;
+      }
+      if (expired) {
+        activeFrenzies = activeFrenzies.filter((f) => f.remaining > 0);
+        renderFrenzyStrip();
+        renderTopStats();
+      } else {
+        frenzyUiThrottle += dt;
+        if (frenzyUiThrottle >= 0.35) {
+          frenzyUiThrottle = 0;
+          renderFrenzyStrip();
+        }
+      }
+    }
+
+    // 4. News Ticker auto-rotation
+    newsTimer -= dt;
+    if (newsTimer <= 0) {
+      newsTimer = 9;
+      rotateNews(false);
+    }
+
+    // 5. Auto-Opener
+    const relics = getEquippedRelicStats();
+    const autoRate = state.autoEnabled ? getAutoRate(state.upgrades.auto) * relics.autoSpeedMult : 0;
+    if (autoRate > 0) {
+      autoAccum = Math.min(1.5, autoAccum + dt * autoRate);
+      if (autoAccum >= 1) {
+        autoAccum -= 1;
+        triggerPull(true);
+      }
     }
   }
 
-  // Throttled in-place Shop & History updates during rapid Auto-Opener
+  // Throttled in-place Shop & History updates
   if (shopDirty) {
     shopThrottle += dt;
     if (shopThrottle >= 0.12) {
@@ -1102,15 +1621,20 @@ function tick(now) {
 function renderAll() {
   renderBoxAppearance();
   renderRelicLoadout();
+  renderFrenzyStrip();
+  renderFeverMeter();
   renderTopStats();
   renderAutoToggle();
   renderSurgeMeter();
   updateAllCollectionRows();
+  updateTrophiesUi();
   renderHistory();
   updateShopInPlace();
 }
 
 buildCollectionDomOnce();
+buildTrophiesDomOnce();
 buildShopDomOnce();
+rotateNews(false);
 renderAll();
 requestAnimationFrame(tick);
